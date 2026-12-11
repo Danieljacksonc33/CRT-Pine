@@ -1,35 +1,32 @@
 //@version=6
 // CRT Quarter Theory — True Opens (Pine port of CRT_TrueOpens.mqh)
-// TMO 2nd Mon 00:00 | TWO Mon 18:00 | TDO 00:00 | LTO 01:30 | AMTO 07:30 | PMTO 13:30
-// TYO 1st Mon of April 00:00 · Wall = UTC-5 (Dango)
-// Captures open on the first bar at/after each open time; draws SHORT stubs (EA style).
+// Real candle open only (not HA). Stub at first bar at/after open time — fixed when you scroll.
+// TMO 2nd Mon 00:00 | TWO Mon 18:00 | TDO 00:00 | LTO 01:30 | AMTO 07:30 | PMTO 13:30 | TYO 1st Mon Apr 00:00
 indicator("CRT Quarter Theory — True Opens", shorttitle = "CRT QTO", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
-bool enable     = input.bool(true,  "Draw True Opens")
-bool showAll    = input.bool(false, "Show All Lines (history); off = latest only")
-bool showYear   = input.bool(false, "True Yearly Open (TYO)")
+int  lineBars     = input.int(20, "Stub Length (bars)", minval = 1, maxval = 200)
+int  lineWidth    = input.int(2, "Line Width", minval = 1, maxval = 5)
+bool showLabels   = input.bool(true, "Show Labels")
+bool showAll      = input.bool(false, "Show All (history); off = latest only")
+int  utcOffsetHrs = input.int(-5, "Time Zone hours (Dango UTC-5)", minval = -12, maxval = 14)
+
 bool showMonth  = input.bool(true,  "True Monthly Open (TMO)")
 bool showWeek   = input.bool(true,  "True Weekly Open (TWO)")
 bool showDay    = input.bool(false, "True Daily Open (TDO)")
 bool showLondon = input.bool(false, "True London Open (LTO)")
 bool showNyAm   = input.bool(false, "True NY AM Open (AMTO)")
 bool showNyPm   = input.bool(false, "True NY PM Open (PMTO)")
-int  maxDaily     = input.int(12, "Max daily stubs if Show All on", minval = 1, maxval = 60)
-int  lineWidth    = input.int(2,  "Line Width", minval = 1, maxval = 5)
-int  lineBars     = input.int(20, "Stub length (bars)", minval = 1, maxval = 200)
-bool showLabels   = input.bool(true, "Show Labels")
-int  utcOffsetHrs = input.int(-5, "Time Zone hours (Dango UTC-5)", minval = -12, maxval = 14)
+bool showYear   = input.bool(false, "True Yearly Open (TYO)")
 
-color clrYear   = input.color(color.gray,  "TYO color")
 color clrMonth  = input.color(color.purple, "TMO color")
-color clrWeek   = input.color(#1E90FF,     "TWO color")
+color clrWeek   = input.color(#1E90FF,      "TWO color")
 color clrDay    = input.color(color.orange, "TDO color")
-color clrLondon = input.color(#C0B060,     "LTO color")
-color clrNyAm   = input.color(#008080,     "AMTO color")
-color clrNyPm   = input.color(#00B0B0,     "PMTO color")
+color clrLondon = input.color(#808000,      "LTO color")
+color clrNyAm   = input.color(#008080,      "AMTO color")
+color clrNyPm   = input.color(#00FFFF,      "PMTO color")
+color clrYear   = input.color(color.gray,   "TYO color")
 
-string wallTz = utcOffsetHrs == 0 ? "UTC" : "UTC" + (utcOffsetHrs > 0 ? "+" : "") + str.tostring(utcOffsetHrs)
-
+string wallTz = utcOffsetHrs == 0 ? "UTC" : utcOffsetHrs > 0 ? "Etc/GMT-" + str.tostring(utcOffsetHrs) : "Etc/GMT+" + str.tostring(-utcOffsetHrs)
 int DOW_MON = dayofweek.monday
 
 wallTs(int y, int m, int d, int h, int mi) =>
@@ -45,111 +42,85 @@ nthWeekdayWall(int y, int m, int n, int dow, int h, int mi) =>
         t += 7 * (n - 1) * 86400000
     wallTs(year(t, wallTz), month(t, wallTz), dayofmonth(t, wallTz), h, mi)
 
-tyo(int y) =>
-    nthWeekdayWall(y, 4, 1, DOW_MON, 0, 0)
+float drawPrice = open
 
-tmo(int y, int m) =>
-    nthWeekdayWall(y, m, 2, DOW_MON, 0, 0)
+int yNow = year(time, wallTz)
+int mNow = month(time, wallTz)
+int dNow = dayofmonth(time, wallTz)
+int dowNow = dayofweek(time, wallTz)
+int daysSinceMon = dowNow == dayofweek.sunday ? 6 : dowNow - DOW_MON
+int mondayMs = wallTs(yNow, mNow, dNow, 12, 0) - daysSinceMon * 86400000
 
-// First bar at or after scheduled open → that bar's open is the True Open price
-crossed(int tgt) =>
-    not na(tgt) and tgt > 0 and time >= tgt and (bar_index == 0 or time[1] < tgt)
+int tyoTarget = nthWeekdayWall(yNow, 4, 1, DOW_MON, 0, 0)
+int tmoTarget = nthWeekdayWall(yNow, mNow, 2, DOW_MON, 0, 0)
+int twoTarget = wallTs(year(mondayMs, wallTz), month(mondayMs, wallTz), dayofmonth(mondayMs, wallTz), 18, 0)
+int tdoTarget = wallTs(yNow, mNow, dNow, 0, 0)
+int ltoTarget = wallTs(yNow, mNow, dNow, 1, 30)
+int amTarget  = wallTs(yNow, mNow, dNow, 7, 30)
+int pmTarget  = wallTs(yNow, mNow, dNow, 13, 30)
 
-pushEvt(array<int> ts, array<float> px, int t, float p) =>
-    array.push(ts, t)
-    array.push(px, p)
-    while array.size(ts) > 64
-        array.shift(ts)
-        array.shift(px)
+isFirstBarAfter(int target) =>
+    not na(target) and target > 0 and time >= target and (na(time[1]) or time[1] < target)
 
-var array<int>   tyoT = array.new_int()
-var array<float> tyoP = array.new_float()
-var array<int>   tmoT = array.new_int()
-var array<float> tmoP = array.new_float()
-var array<int>   twoT = array.new_int()
-var array<float> twoP = array.new_float()
-var array<int>   tdoT = array.new_int()
-var array<float> tdoP = array.new_float()
-var array<int>   ltoT = array.new_int()
-var array<float> ltoP = array.new_float()
-var array<int>   amT  = array.new_int()
-var array<float> amP  = array.new_float()
-var array<int>   pmT  = array.new_int()
-var array<float> pmP  = array.new_float()
+var line  lnTYO = na
+var line  lnTMO = na
+var line  lnTWO = na
+var line  lnTDO = na
+var line  lnLTO = na
+var line  lnAM  = na
+var line  lnPM  = na
+var label lbTYO = na
+var label lbTMO = na
+var label lbTWO = na
+var label lbTDO = na
+var label lbLTO = na
+var label lbAM  = na
+var label lbPM  = na
 
-int yW = year(time, wallTz)
-int mW = month(time, wallTz)
-int dW = dayofmonth(time, wallTz)
-int dowW = dayofweek(time, wallTz)
+placeStub(color clr, string tag) =>
+    int t1 = time + timeframe.in_seconds() * 1000 * lineBars
+    line ln = line.new(time, drawPrice, t1, drawPrice, xloc = xloc.bar_time, color = clr, width = lineWidth)
+    label lb = showLabels ? label.new(t1, drawPrice, " " + tag, xloc = xloc.bar_time, style = label.style_label_left, color = color.new(clr, 100), textcolor = clr, size = size.small) : na
+    [ln, lb]
 
-if enable
-    // TYO — 1st Monday of April 00:00
-    if showYear and crossed(tyo(yW))
-        pushEvt(tyoT, tyoP, time, open)
+if showYear and isFirstBarAfter(tyoTarget)
+    if not showAll
+        line.delete(lnTYO)
+        label.delete(lbTYO)
+    [lnTYO, lbTYO] := placeStub(clrYear, "TYO")
 
-    // TMO — 2nd Monday 00:00 this month
-    if showMonth and crossed(tmo(yW, mW))
-        pushEvt(tmoT, tmoP, time, open)
+if showMonth and isFirstBarAfter(tmoTarget)
+    if not showAll
+        line.delete(lnTMO)
+        label.delete(lbTMO)
+    [lnTMO, lbTMO] := placeStub(clrMonth, "TMO")
 
-    // TWO — Monday 18:00
-    if showWeek and dowW == DOW_MON
-        int twoTarget = wallTs(yW, mW, dW, 18, 0)
-        if crossed(twoTarget)
-            pushEvt(twoT, twoP, time, open)
+if showWeek and isFirstBarAfter(twoTarget)
+    if not showAll
+        line.delete(lnTWO)
+        label.delete(lbTWO)
+    [lnTWO, lbTWO] := placeStub(clrWeek, "TWO")
 
-    // TDO — 00:00
-    if showDay and crossed(wallTs(yW, mW, dW, 0, 0))
-        pushEvt(tdoT, tdoP, time, open)
+if showDay and isFirstBarAfter(tdoTarget)
+    if not showAll
+        line.delete(lnTDO)
+        label.delete(lbTDO)
+    [lnTDO, lbTDO] := placeStub(clrDay, "TDO")
 
-    // LTO 01:30 · AMTO 07:30 · PMTO 13:30
-    if showLondon and crossed(wallTs(yW, mW, dW, 1, 30))
-        pushEvt(ltoT, ltoP, time, open)
-    if showNyAm and crossed(wallTs(yW, mW, dW, 7, 30))
-        pushEvt(amT, amP, time, open)
-    if showNyPm and crossed(wallTs(yW, mW, dW, 13, 30))
-        pushEvt(pmT, pmP, time, open)
+if showLondon and isFirstBarAfter(ltoTarget)
+    if not showAll
+        line.delete(lnLTO)
+        label.delete(lbLTO)
+    [lnLTO, lbLTO] := placeStub(clrLondon, "LTO")
 
-var line[]  qLines = array.new_line()
-var label[] qLabels = array.new_label()
+if showNyAm and isFirstBarAfter(amTarget)
+    if not showAll
+        line.delete(lnAM)
+        label.delete(lbAM)
+    [lnAM, lbAM] := placeStub(clrNyAm, "AMTO")
 
-clearDraws() =>
-    if array.size(qLines) > 0
-        for i = 0 to array.size(qLines) - 1
-            line.delete(array.get(qLines, i))
-        array.clear(qLines)
-    if array.size(qLabels) > 0
-        for i = 0 to array.size(qLabels) - 1
-            label.delete(array.get(qLabels, i))
-        array.clear(qLabels)
-
-drawStub(int t0, float px, color clr, string tag) =>
-    if not na(t0) and not na(px) and px > 0
-        int sec = timeframe.in_seconds()
-        int t1 = t0 + sec * 1000 * math.max(1, lineBars)
-        line ln = line.new(t0, px, t1, px, xloc = xloc.bar_time, color = clr, width = lineWidth, style = line.style_solid)
-        array.push(qLines, ln)
-        if showLabels
-            label lb = label.new(t1, px, " " + tag, xloc = xloc.bar_time, style = label.style_label_left,
-                 color = color.new(clr, 100), textcolor = clr, size = size.small)
-            array.push(qLabels, lb)
-
-drawSeries(array<int> ts, array<float> px, color clr, string tag, bool on, int cap) =>
-    if on and array.size(ts) > 0
-        int n = array.size(ts)
-        if not showAll
-            drawStub(array.get(ts, n - 1), array.get(px, n - 1), clr, tag)
-        else
-            int start = math.max(0, n - cap)
-            for i = start to n - 1
-                drawStub(array.get(ts, i), array.get(px, i), clr, tag)
-
-if barstate.islast
-    clearDraws()
-    if enable
-        drawSeries(tyoT, tyoP, clrYear,   "TYO",  showYear,   4)
-        drawSeries(tmoT, tmoP, clrMonth,  "TMO",  showMonth,  6)
-        drawSeries(twoT, twoP, clrWeek,   "TWO",  showWeek,   8)
-        drawSeries(tdoT, tdoP, clrDay,    "TDO",  showDay,    math.max(5, maxDaily))
-        drawSeries(ltoT, ltoP, clrLondon, "LTO",  showLondon, 8)
-        drawSeries(amT,  amP,  clrNyAm,   "AMTO", showNyAm,   8)
-        drawSeries(pmT,  pmP,  clrNyPm,   "PMTO", showNyPm,   8)
+if showNyPm and isFirstBarAfter(pmTarget)
+    if not showAll
+        line.delete(lnPM)
+        label.delete(lbPM)
+    [lnPM, lbPM] := placeStub(clrNyPm, "PMTO")

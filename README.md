@@ -18,7 +18,7 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 | File | What it does |
 |------|----------------|
 | [`CRT_ModelOne_London_123_WFlip.pine`](CRT_ModelOne_London_123_WFlip.pine) | **v6** · London **0:45 CST** gold M15 + H4 **1 / 2 / 3** + **M1** confirm + **Blue Line alert**. Side from **Weekly Bias / Ret**. **Sessions** (London / Break / NY CST). Legend shorttitle: `CRT`. |
-| [`CRT_QuarterTheory_TrueOpens.pine`](CRT_QuarterTheory_TrueOpens.pine) | **v6** · Quarter Theory **True Opens** (Pine port of CRT `CRT_TrueOpens.mqh`). TYO / TMO / TWO / TDO / LTO / AMTO / PMTO. EA source untouched. |
+| [`CRT_QuarterTheory_TrueOpens.pine`](CRT_QuarterTheory_TrueOpens.pine) | **v6** · Quarter Theory **True Opens** (CRT / Dango schedule). Real candle `open` on first bar at/after open time — stubs stay fixed when you scroll (not HA). TYO / TMO / TWO / TDO / LTO / AMTO / PMTO. |
 
 **How to use:** TradingView → Pine Editor → paste file → Add to chart (M15 recommended).
 
