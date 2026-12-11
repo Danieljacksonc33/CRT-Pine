@@ -18,6 +18,7 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 | File | What it does |
 |------|----------------|
 | [`CRT_ModelOne_London_123_WFlip.pine`](CRT_ModelOne_London_123_WFlip.pine) | **v6** · London **0:45 CST** gold M15 + H4 **1 / 2 / 3** + **M1** confirm + **Blue Line alert**. Side from **Weekly Bias / Ret**. **Sessions** (London / Break / NY CST). Legend shorttitle: `CRT`. |
+| [`CRT_QuarterTheory_TrueOpens.pine`](CRT_QuarterTheory_TrueOpens.pine) | **v6** · Quarter Theory **True Opens** (Pine port of CRT `CRT_TrueOpens.mqh`). TYO / TMO / TWO / TDO / LTO / AMTO / PMTO. EA source untouched. |
 
 **How to use:** TradingView → Pine Editor → paste file → Add to chart (M15 recommended).
 
@@ -45,8 +46,9 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 
 ### Alert / Quarter Theory / trade logic
 - [x] Pine **alert on Blue Line / M1** confirm (`CRT TICKER - BUYING|SELLING - Blue Line / M1 Confirmed`)
+- [x] Pine **Quarter Theory True Opens** draw (`CRT_QuarterTheory_TrueOpens.pine`) — same schedule as CRT EA
 - [ ] Pine alerts for Bias / Ret change and level tap
-- [ ] **Quarter Theory** true opens as overlays / entry filter
+- [ ] True-open **entry filter** wired into Model One / Entry 2 (draw only for now)
 - [ ] Full CRT **Entry 1** (sweep → close inside → key zone) as Pine
 - [ ] **Entry 2** (tap 1/2/3 + quarterly + TP = weekly DOL) — marks only so far
 - [ ] SMT, spread, risk, news — EA-side (CRT / Turtle)
@@ -56,7 +58,7 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 ## Remains (product checklist)
 
 1. **Entry 2** — take on tap 1/2/3 in session, correct side of quarterly open; TP = weekly DOL  
-2. **True open / Quarter Theory** — draw + use as entry filter (Pine + EA)  
+2. **True-open hard entry filter** (Pine draw shipped; EA gate still open)  
 3. **Session hard take gate** on EA (Pine shades exist; EA takes not gated yet)  
 4. **More alerts** — Bias / Ret / level tap / news-style (M1 blue-line alert shipped)  
 5. **SMT**, spread, risk — EA  
