@@ -1,24 +1,56 @@
-﻿//@version=5
-// CRT Model One — London 0:45 CST gold M15 + H4 levels 1 / 2 / 3
-// Side = Weekly Bias [W] auto-flip. W Bullish -> Bullish (flipped Bearish). W Bearish -> Bearish.
-// Original f1 / fNext / touch / engulf / H4 logic kept exactly, just flipped by side.
-indicator("CRT Model One — London 1/2/3 [W Flip]", overlay = true, max_lines_count = 20, max_labels_count = 20, max_boxes_count = 10)
+﻿//@version=6
+// CRT Model One — London 0:45 + H4 1/2/3 + Weekly Bias Flip + Sessions
+// Short legend name: CRT
+indicator("CRT Model One — London 1/2/3 [W Flip + Sessions]", shorttitle = "CRT", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
 
-bool   useWeeklyBias = input.bool(true, "Use Weekly Bias to flip (W Bullish = Bullish)")
-string manualSide    = input.string("Bearish", "Manual side (if Weekly off)", options = ["Bullish", "Bearish", "Off"])
-bool   showGold   = input.bool(true, "Draw 0:45 CST/CDT gold M15 box")
-bool   doRotate   = input.bool(true, "Fail/rotate ladder (tap @2 → 2 becomes 1)")
-int    h4Lookback = input.int(64, "H4 lookback", minval = 8, maxval = 128)
-color  clrGoldBox = input.color(color.new(color.orange, 70), "Gold box fill")
-color  clrLive    = input.color(color.lime, "Levels 2/3 + live 1")
-color  clrLocked  = input.color(color.red, "Level 1 when confirmed")
-color  clrConfirm = input.color(color.blue, "M1 horizontal line")
-bool   showPanel  = input.bool(true, "Show Weekly Bias panel")
+// ── CRT + BIAS INPUTS — hidden from legend, still in Settings ──
+bool   useWeeklyBias = input.bool(true, "Use Weekly Bias to flip (W Bullish = Bullish)", display = display.none)
+string manualSide    = input.string("Bearish", "Manual side (if Weekly off)", options = ["Bullish", "Bearish", "Off"], display = display.none)
+bool   showGold   = input.bool(true, "Draw 0:45 CST/CDT gold M15 box", display = display.none)
+bool   doRotate   = input.bool(true, "Fail/rotate ladder (tap @2 → 2 becomes 1)", display = display.none)
+int    h4Lookback = input.int(64, "H4 lookback", minval = 8, maxval = 128, display = display.none)
+color  clrGoldBox = input.color(color.new(color.orange, 70), "Gold box fill", display = display.none)
+color  clrLive    = input.color(color.lime, "Levels 2/3 + live 1", display = display.none)
+color  clrLocked  = input.color(color.red, "Level 1 when confirmed", display = display.none)
+color  clrConfirm = input.color(color.blue, "M1 horizontal line", display = display.none)
+bool   showPanel  = input.bool(true, "Show Weekly Bias panel", display = display.none)
 
 string TZ_CHI = "America/Chicago"
 string TZ_NY = "America/New_York"
 
-// ── WEEKLY BIAS [W] — same logic as your Bias indicator ──
+// ── SESSIONS MASTER ON/OFF ──
+bool showSessions = input.bool(true, "Show Sessions (master on/off)")
+
+bool showSessionNames     = input.bool(true, "Sessions: Show session names", display = display.none)
+bool showSessionOC        = input.bool(true, "Sessions: Draw session open and close lines", display = display.none)
+bool showSessionTickRange = input.bool(true, "Sessions: Show tick range for each session", display = display.none)
+bool showSessionAverage   = input.bool(true, "Sessions: Show average price per session", display = display.none)
+
+const string TZ_TOOLTIP_TEXT = "The session's time zone, specified in either GMT notation (e.g., 'GMT-5') or as an IANA time zone database name (e.g., 'America/New_York')."
+ + " We recommend the latter since it includes other time-related changes, such as daylight savings."
+
+const string FIRST_SESSION_GROUP = "First Session"
+showFirst         = input.bool(true, "Show session", group = FIRST_SESSION_GROUP, display = display.none)
+firstSessionName  = input.string("London: 1 AM / 2 AM CST", "Displayed name", group = FIRST_SESSION_GROUP, display = display.none, active = showFirst)
+firstSessionTime  = input.session("0100-0300", "Session time", group = FIRST_SESSION_GROUP, display = display.none, active = showFirst)
+firstSessionTZ    = input.string("America/Chicago", "Session timezone", group = FIRST_SESSION_GROUP, display = display.none, tooltip = TZ_TOOLTIP_TEXT, active = showFirst)
+firstSessionColor = input.color(color.new(#7E57C2, 65), "Session color", group = FIRST_SESSION_GROUP, display = display.none, active = showFirst)
+
+const string SECOND_SESSION_GROUP = "Second session"
+showSecond         = input.bool(true, "Show session", group = SECOND_SESSION_GROUP, display = display.none)
+secondSessionName  = input.string("London Break: 4 AM / 5 AM / 6 AM CST", "Displayed name", group = SECOND_SESSION_GROUP, display = display.none, active = showSecond)
+secondSessionTime  = input.session("0400-0700", "Session time", group = SECOND_SESSION_GROUP, display = display.none, active = showSecond)
+secondSessionTZ    = input.string("America/Chicago", "Session timezone", group = SECOND_SESSION_GROUP, display = display.none, tooltip = TZ_TOOLTIP_TEXT, active = showSecond)
+secondSessionColor = input.color(color.new(#FF9800, 65), "Session color", group = SECOND_SESSION_GROUP, display = display.none, active = showSecond)
+
+const string THIRD_SESSION_GROUP = "Third session"
+showThird         = input.bool(true, "Show session", group = THIRD_SESSION_GROUP, display = display.none)
+thirdSessionName  = input.string("New York: 8 AM / 9 AM / 10 AM CST", "Displayed name", group = THIRD_SESSION_GROUP, display = display.none, active = showThird)
+thirdSessionTime  = input.session("0800-1100", "Session time", group = THIRD_SESSION_GROUP, display = display.none, active = showThird)
+thirdSessionTZ    = input.string("America/Chicago", "Session timezone", group = THIRD_SESSION_GROUP, display = display.none, tooltip = TZ_TOOLTIP_TEXT, active = showThird)
+thirdSessionColor = input.color(color.new(#089981, 65), "Session color", group = THIRD_SESSION_GROUP, display = display.none, active = showThird)
+
+// ── WEEKLY BIAS [W] ──
 int BIAS_NONE     = 0
 int BIAS_RET_BULL = 1
 int BIAS_RET_BEAR = 2
@@ -281,12 +313,11 @@ if newWeekly and not na(wO) and not na(wH) and not na(wL) and not na(wC)
             c2H := h
             c2L := l
 
-// ── FLIP: W Bullish -> side = +1, W Bearish -> side = -1 ──
 int weeklySide = bias == BIAS_BO_BULL or bias == BIAS_RET_BULL ? 1 : bias == BIAS_BO_BEAR or bias == BIAS_RET_BEAR ? -1 : 0
 int manual = manualSide == "Bullish" ? 1 : manualSide == "Bearish" ? -1 : 0
 int side = useWeeklyBias ? weeklySide : manual
 
-// ── CRT — ORIGINAL logic, Bearish flipped to Bullish by side ──
+// ── CRT — ORIGINAL, Bearish flipped to Bullish by side ──
 float m15_o = request.security(syminfo.tickerid, "15", open,       barmerge.gaps_off, barmerge.lookahead_off)
 float m15_h = request.security(syminfo.tickerid, "15", high,       barmerge.gaps_off, barmerge.lookahead_off)
 float m15_l = request.security(syminfo.tickerid, "15", low,        barmerge.gaps_off, barmerge.lookahead_off)
@@ -343,7 +374,6 @@ isGoldM15(int t) =>
 isWatch(int t) =>
     not na(t) and (hour(t, TZ_NY) == 2 or hour(t, TZ_NY) == 3 or hour(t, TZ_NY) == 5 or hour(t, TZ_NY) == 6 or hour(t, TZ_NY) == 7 or hour(t, TZ_NY) == 9 or hour(t, TZ_NY) == 10 or hour(t, TZ_NY) == 11)
 
-// ORIGINAL f1 — Bearish: hi >= gold high. Bullish: exact flip, lo <= gold low.
 f1(int goldOpen, float goldExt, int sd) =>
     int   outT = na
     float outX = na
@@ -367,7 +397,6 @@ f1(int goldOpen, float goldExt, int sd) =>
                         break
     [outT, outX]
 
-// ORIGINAL fNext — Bearish: hi > prev. Bullish: exact flip, lo < prev.
 fNext(int prevOt, float prevExt, int sd) =>
     int   outT = na
     float outX = na
@@ -657,3 +686,97 @@ if showPanel
         table.cell(hud, 1, 0, biasWord, text_color = biasCol, text_size = size.small)
         table.cell(hud, 0, 1, "Ret Bias [W]", text_color = color.silver, text_size = size.small)
         table.cell(hud, 1, 1, retWord, text_color = retCol, text_size = size.small)
+
+// ── SESSIONS ──
+type SessionDisplay
+    box   sessionBox
+    label sessionLabel
+    line  openLine
+    line  avgLine
+    line  closeLine
+    float sumClose
+    int   numOfBars
+
+type SessionInfo
+    color  color
+    string name
+    string session
+    string timezone
+    SessionDisplay active = na
+
+method setName(SessionDisplay this, string name) =>
+    sessionLabel = this.sessionLabel
+    sessionBox = this.sessionBox
+    boxText = array.new<string>()
+    if showSessionTickRange
+        boxText.push("Range: " + str.tostring((sessionBox.get_top() - sessionBox.get_bottom()) / syminfo.mintick, format.mintick))
+    if showSessionAverage
+        boxText.push("Avg: " + str.tostring(this.sumClose / this.numOfBars, format.mintick))
+    if showSessionNames
+        boxText.push(name)
+    sessionLabel.set_y(sessionBox.get_bottom())
+    sessionLabel.set_text(array.join(boxText, "\n"))
+
+method createSessionDisplay(SessionInfo this) =>
+    boxColor = this.color
+    opaqueColor = color.new(boxColor, 0)
+    dis = SessionDisplay.new(
+      sessionBox = box.new(bar_index, high, bar_index, low, bgcolor = boxColor, border_color = na),
+      sessionLabel = label.new(bar_index, low, "", style = label.style_label_upper_left, textalign = text.align_left, textcolor = opaqueColor, color = color(na)),
+      openLine   = showSessionOC ? line.new(bar_index, open, bar_index, open, color = opaqueColor, style = line.style_dashed, width = 1) : na,
+      closeLine  = showSessionOC ? line.new(bar_index, close, bar_index, close, color = opaqueColor, style = line.style_dashed, width = 1) : na,
+      avgLine    = showSessionAverage ? line.new(bar_index, close, bar_index, close, style = line.style_dotted, width = 2, color = opaqueColor) : na,
+      sumClose   = close,
+      numOfBars  = 1
+      )
+    linefill.new(dis.openLine, dis.closeLine, boxColor)
+    dis.setName(this.name)
+    this.active := dis
+
+method updateSessionDisplay(SessionInfo this) =>
+    sessionDisp = this.active
+    sessionBox = sessionDisp.sessionBox
+    openLine = sessionDisp.openLine
+    closeLine = sessionDisp.closeLine
+    avgLine = sessionDisp.avgLine
+    sessionDisp.sumClose += close
+    sessionDisp.numOfBars += 1
+    sessionBox.set_top(math.max(sessionBox.get_top(), high))
+    sessionBox.set_bottom(math.min(sessionBox.get_bottom(), low))
+    sessionBox.set_right(bar_index)
+    sessionDisp.setName(this.name)
+    if showSessionOC
+        openLine.set_x2(bar_index)
+        closeLine.set_x2(bar_index)
+        closeLine.set_y1(close)
+        closeLine.set_y2(close)
+    if showSessionAverage
+        avgLine.set_x2(bar_index)
+        avgLine.set_y1(sessionDisp.sumClose / sessionDisp.numOfBars)
+        avgLine.set_y2(sessionDisp.sumClose / sessionDisp.numOfBars)
+    sessionDisp
+
+method update(SessionInfo this) =>
+    bool isChange = timeframe.change("1D")
+    if (not na(time("", this.session, this.timezone)))
+        if na(this.active) or isChange
+            this.createSessionDisplay()
+        else
+            this.updateSessionDisplay()
+    else if not na(this.active)
+        this.active := na
+
+getSessionInfos()=>
+    array<SessionInfo> sessionInfos = array.new<SessionInfo>()
+    if showFirst
+        sessionInfos.push(SessionInfo.new(firstSessionColor, firstSessionName, firstSessionTime, firstSessionTZ))
+    if showSecond
+        sessionInfos.push(SessionInfo.new(secondSessionColor, secondSessionName, secondSessionTime, secondSessionTZ))
+    if showThird
+        sessionInfos.push(SessionInfo.new(thirdSessionColor, thirdSessionName, thirdSessionTime, thirdSessionTZ))
+    sessionInfos
+
+var array<SessionInfo> sessionInfos = getSessionInfos()
+if showSessions and timeframe.isintraday
+    for info in sessionInfos
+        info.update()
