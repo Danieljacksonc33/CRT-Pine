@@ -1,8 +1,8 @@
 //@version=6
 // CRT Quarter Theory — True Opens (Pine port of CRT_TrueOpens.mqh)
-// Source logic (unchanged on EA): TMO 2nd Mon 00:00 | TWO Mon 18:00 | TDO 00:00
-// LTO 01:30 | AMTO 07:30 | PMTO 13:30 | TYO 1st Mon of April 00:00
-// Wall clock uses UTC offset hours (Dango default -5). EA files not modified.
+// TMO 2nd Mon 00:00 | TWO Mon 18:00 | TDO 00:00 | LTO 01:30 | AMTO 07:30 | PMTO 13:30
+// TYO 1st Mon of April 00:00 · Wall clock = UTC offset (Dango default -5)
+// Fix: capture first bar at/after open time; extend line to now so level sits on price.
 indicator("CRT Quarter Theory — True Opens", shorttitle = "CRT QTO", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 bool enable     = input.bool(true,  "Draw True Opens")
@@ -17,7 +17,8 @@ bool showNyPm   = input.bool(false, "True NY PM Open (PMTO)")
 int  lookbackDays = input.int(90, "History window when Show All is on", minval = 7, maxval = 730)
 int  maxDaily     = input.int(12, "Max daily stubs if Show All on", minval = 1, maxval = 60)
 int  lineWidth    = input.int(2,  "Line Width", minval = 1, maxval = 5)
-int  lineBars     = input.int(20, "Custom Line Length (bars)", minval = 1, maxval = 200)
+int  lineBars     = input.int(20, "Extra length past last bar (bars)", minval = 1, maxval = 200)
+bool extendToNow  = input.bool(true, "Extend line through price to now (recommended)")
 bool showLabels   = input.bool(true, "Show Labels")
 int  utcOffsetHrs = input.int(-5, "Time Zone hours (Dango UTC-5)", minval = -12, maxval = 14)
 
@@ -29,16 +30,14 @@ color clrLondon = input.color(color.olive,      "LTO color")
 color clrNyAm   = input.color(color.teal,       "AMTO color")
 color clrNyPm   = input.color(color.aqua,       "PMTO color")
 
-// Etc/GMT sign is inverted: UTC-5 → Etc/GMT+5
-string wallTz = utcOffsetHrs == 0 ? "UTC" : (utcOffsetHrs > 0 ? "Etc/GMT-" + str.tostring(utcOffsetHrs) : "Etc/GMT+" + str.tostring(-utcOffsetHrs))
+// Prefer GMT±N (reliable on TV). Etc/GMT sign is inverted if ever needed.
+string wallTz = utcOffsetHrs == 0 ? "UTC" : "GMT" + (utcOffsetHrs > 0 ? "+" : "") + str.tostring(utcOffsetHrs)
 
-// Pine dayofweek: Sunday=1 … Saturday=7. MQL Monday=1 → Pine Monday=2
 int DOW_MON = dayofweek.monday
 
 wallTs(int y, int m, int d, int h, int mi) =>
     timestamp(wallTz, y, m, d, h, mi)
 
-// nth weekday of month at h:mi wall (n=1 first, n=2 second, …)
 nthWeekdayWall(int y, int m, int n, int dow, int h, int mi) =>
     int t = wallTs(y, m, 1, h, mi)
     int guard = 0
@@ -64,16 +63,28 @@ tdo(int y, int m, int d) =>
 sessionOpen(int y, int m, int d, int h, int mi) =>
     wallTs(y, m, d, h, mi)
 
-// Open of bar at/before target (same idea as iBarShift exact=false + iOpen)
+// First chart bar at or after scheduled open (handles weekend gaps better than "at/before").
+// Fallback: bar that contains the open time.
 openAt(int tMs) =>
     float px = na
     int   bt = na
-    int lim = math.min(10000, bar_index)
+    int lim = math.min(20000, bar_index)
+    int tfMs = timeframe.in_seconds() * 1000
+    // 1) bar that contains tMs
     for i = 0 to lim
-        if time[i] <= tMs
+        int t0 = time[i]
+        if t0 <= tMs and tMs < t0 + tfMs
             px := open[i]
-            bt := time[i]
+            bt := t0
             break
+    // 2) first bar at/after tMs (chronologically) — walk newest→oldest, keep last match with time >= tMs
+    if na(px)
+        for i = 0 to lim
+            if time[i] >= tMs
+                px := open[i]
+                bt := time[i]
+            else
+                break
     [bt, px]
 
 var line[]  qLines = array.new_line()
@@ -96,7 +107,10 @@ drawStub(int openMs, color clr, string tag) =>
         if not na(bt) and not na(px) and px > 0
             int sec = timeframe.in_seconds()
             int t0 = bt
-            int t1 = t0 + sec * 1000 * math.max(1, lineBars)
+            // Extend across price to the right so the level sits on the candles (not a stub in empty space).
+            int t1 = extendToNow ? time + sec * 1000 * math.max(1, lineBars) : t0 + sec * 1000 * math.max(1, lineBars)
+            if t1 <= t0
+                t1 := t0 + sec * 1000 * math.max(1, lineBars)
             line ln = line.new(t0, px, t1, px, xloc = xloc.bar_time, color = clr, width = lineWidth, style = line.style_solid)
             array.push(qLines, ln)
             if showLabels
@@ -182,7 +196,6 @@ if barstate.islast
                 m := 1
                 y += 1
 
-        // Walk each calendar day in wall TZ (noon anchor, same as CRT)
         int dayCursor = wallTs(yFrom, mFrom, dFrom, 12, 0)
         int dayEnd    = wallTs(yNow, mNow, dNow, 12, 0) + 86400000
         while dayCursor <= dayEnd
