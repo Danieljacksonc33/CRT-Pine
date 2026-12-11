@@ -17,7 +17,7 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 
 | File | What it does |
 |------|----------------|
-| [`CRT_ModelOne_London_123_WFlip.pine`](CRT_ModelOne_London_123_WFlip.pine) | **v6** · London **0:45 CST** gold M15 + H4 **1 / 2 / 3** + **M1** confirm. Side from **Weekly Bias / Ret**. **Sessions** (London / Break / NY CST) with O/C, range, avg. Legend shorttitle: `CRT`. |
+| [`CRT_ModelOne_London_123_WFlip.pine`](CRT_ModelOne_London_123_WFlip.pine) | **v6** · London **0:45 CST** gold M15 + H4 **1 / 2 / 3** + **M1** confirm + **Blue Line alert**. Side from **Weekly Bias / Ret**. **Sessions** (London / Break / NY CST). Legend shorttitle: `CRT`. |
 
 **How to use:** TradingView → Pine Editor → paste file → Add to chart (M15 recommended).
 
@@ -41,10 +41,11 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 - [x] Chicago gold time + NY watch filter for Model One
 - [x] Session shades: London `0100-0300`, Break `0400-0700`, NY `0800-1100` **CST**
 - [x] Session names, open/close lines, tick range, average (master toggle)
-- [x] CRT inputs hidden from legend (`display.none`); only **Show Sessions** in legend
+- [x] CRT inputs hidden from legend (`display.none`); **Show Sessions** + **Alert on Blue Line (M1)** in legend
 
 ### Alert / Quarter Theory / trade logic
-- [ ] Pine **alerts** (Bias change, M1 confirm, level tap)
+- [x] Pine **alert on Blue Line / M1** confirm (`CRT TICKER - BUYING|SELLING - Blue Line / M1 Confirmed`)
+- [ ] Pine alerts for Bias / Ret change and level tap
 - [ ] **Quarter Theory** true opens as overlays / entry filter
 - [ ] Full CRT **Entry 1** (sweep → close inside → key zone) as Pine
 - [ ] **Entry 2** (tap 1/2/3 + quarterly + TP = weekly DOL) — marks only so far
@@ -57,7 +58,7 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 1. **Entry 2** — take on tap 1/2/3 in session, correct side of quarterly open; TP = weekly DOL  
 2. **True open / Quarter Theory** — draw + use as entry filter (Pine + EA)  
 3. **Session hard take gate** on EA (Pine shades exist; EA takes not gated yet)  
-4. **Alerts** — Bias / Ret / M1 / news-style on TV + EA  
+4. **More alerts** — Bias / Ret / level tap / news-style (M1 blue-line alert shipped)  
 5. **SMT**, spread, risk — EA  
 6. Port proven CRT modules → **Turtle**  
 

@@ -1,9 +1,8 @@
 ﻿//@version=6
-// CRT Model One — London 0:45 + H4 1/2/3 + Weekly Bias Flip + Sessions
-// Short legend name: CRT
+// CRT Model One — London 0:45 + H4 1/2/3 + Weekly Bias Flip + Sessions + Blue Line Alert
 indicator("CRT Model One — London 1/2/3 [W Flip + Sessions]", shorttitle = "CRT", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
 
-// ── CRT + BIAS INPUTS — hidden from legend, still in Settings ──
+// ── CRT + BIAS INPUTS ──
 bool   useWeeklyBias = input.bool(true, "Use Weekly Bias to flip (W Bullish = Bullish)", display = display.none)
 string manualSide    = input.string("Bearish", "Manual side (if Weekly off)", options = ["Bullish", "Bearish", "Off"], display = display.none)
 bool   showGold   = input.bool(true, "Draw 0:45 CST/CDT gold M15 box", display = display.none)
@@ -14,6 +13,7 @@ color  clrLive    = input.color(color.lime, "Levels 2/3 + live 1", display = dis
 color  clrLocked  = input.color(color.red, "Level 1 when confirmed", display = display.none)
 color  clrConfirm = input.color(color.blue, "M1 horizontal line", display = display.none)
 bool   showPanel  = input.bool(true, "Show Weekly Bias panel", display = display.none)
+bool   enableAlert = input.bool(true, "Alert on Blue Line (M1)")
 
 string TZ_CHI = "America/Chicago"
 string TZ_NY = "America/New_York"
@@ -317,7 +317,7 @@ int weeklySide = bias == BIAS_BO_BULL or bias == BIAS_RET_BULL ? 1 : bias == BIA
 int manual = manualSide == "Bullish" ? 1 : manualSide == "Bearish" ? -1 : 0
 int side = useWeeklyBias ? weeklySide : manual
 
-// ── CRT — ORIGINAL, Bearish flipped to Bullish by side ──
+// ── CRT ──
 float m15_o = request.security(syminfo.tickerid, "15", open,       barmerge.gaps_off, barmerge.lookahead_off)
 float m15_h = request.security(syminfo.tickerid, "15", high,       barmerge.gaps_off, barmerge.lookahead_off)
 float m15_l = request.security(syminfo.tickerid, "15", low,        barmerge.gaps_off, barmerge.lookahead_off)
@@ -447,6 +447,8 @@ var label gLbl = na
 var line  lnM1 = na
 var label lbM1 = na
 var bool  confirmed = false
+var int   lastAlertTouch = na
+var int   lastAlertBar = na
 
 if barstate.islast
     line.delete(ln1)
@@ -660,6 +662,12 @@ if barstate.islast
                 int m1End = confirmBarT + 2700000
                 lnM1 := line.new(confirmTouchT, confirmM1Price, m1End, confirmM1Price, xloc = xloc.bar_time, color = clrConfirm, width = 3, style = line.style_solid)
                 lbM1 := label.new(m1End, confirmM1Price, "M1", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.blue, 100), textcolor = color.blue, size = size.normal)
+                // ── ALERT — moment blue line comes out ──
+                if enableAlert and (na(lastAlertTouch) or confirmTouchT != lastAlertTouch or confirmBarT != lastAlertBar)
+                    lastAlertTouch := confirmTouchT
+                    lastAlertBar := confirmBarT
+                    string dir = side < 0 ? "SELLING" : "BUYING"
+                    alert("CRT " + syminfo.ticker + " - " + dir + " - Blue Line / M1 Confirmed", alert.freq_once_per_bar)
 
 // ── Weekly panel ──
 string biasWord = "Waiting"
