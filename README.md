@@ -18,6 +18,7 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 | File | What it does |
 |------|----------------|
 | [`CRT_ModelOne_London_123_WFlip.pine`](CRT_ModelOne_London_123_WFlip.pine) | **v6** · London **0:45 CST** gold M15 + H4 **1 / 2 / 3** + **M1** confirm + **Blue Line alert**. Side from **Weekly Bias / Ret**. **Sessions** (London / Break / NY CST). Legend shorttitle: `CRT`. |
+| [`CRT_Trading_Sessions.pine`](CRT_Trading_Sessions.pine) | **v6** · Standalone **Trading sessions** (London / Break / NY CST shades, O/C, range, avg). |
 
 **How to use:** TradingView → Pine Editor → paste file → Add to chart (M15 recommended).
 
