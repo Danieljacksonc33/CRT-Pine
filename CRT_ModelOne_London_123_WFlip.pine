@@ -1,0 +1,659 @@
+﻿//@version=5
+// CRT Model One — London 0:45 CST gold M15 + H4 levels 1 / 2 / 3
+// Side = Weekly Bias [W] auto-flip. W Bullish -> Bullish (flipped Bearish). W Bearish -> Bearish.
+// Original f1 / fNext / touch / engulf / H4 logic kept exactly, just flipped by side.
+indicator("CRT Model One — London 1/2/3 [W Flip]", overlay = true, max_lines_count = 20, max_labels_count = 20, max_boxes_count = 10)
+
+bool   useWeeklyBias = input.bool(true, "Use Weekly Bias to flip (W Bullish = Bullish)")
+string manualSide    = input.string("Bearish", "Manual side (if Weekly off)", options = ["Bullish", "Bearish", "Off"])
+bool   showGold   = input.bool(true, "Draw 0:45 CST/CDT gold M15 box")
+bool   doRotate   = input.bool(true, "Fail/rotate ladder (tap @2 → 2 becomes 1)")
+int    h4Lookback = input.int(64, "H4 lookback", minval = 8, maxval = 128)
+color  clrGoldBox = input.color(color.new(color.orange, 70), "Gold box fill")
+color  clrLive    = input.color(color.lime, "Levels 2/3 + live 1")
+color  clrLocked  = input.color(color.red, "Level 1 when confirmed")
+color  clrConfirm = input.color(color.blue, "M1 horizontal line")
+bool   showPanel  = input.bool(true, "Show Weekly Bias panel")
+
+string TZ_CHI = "America/Chicago"
+string TZ_NY = "America/New_York"
+
+// ── WEEKLY BIAS [W] — same logic as your Bias indicator ──
+int BIAS_NONE     = 0
+int BIAS_RET_BULL = 1
+int BIAS_RET_BEAR = 2
+int BIAS_BO_BULL  = 3
+int BIAS_BO_BEAR  = 4
+
+float wO = request.security(syminfo.tickerid, "W", open[1], barmerge.gaps_off, barmerge.lookahead_off)
+float wH = request.security(syminfo.tickerid, "W", high[1], barmerge.gaps_off, barmerge.lookahead_off)
+float wL = request.security(syminfo.tickerid, "W", low[1], barmerge.gaps_off, barmerge.lookahead_off)
+float wC = request.security(syminfo.tickerid, "W", close[1], barmerge.gaps_off, barmerge.lookahead_off)
+int   wT = request.security(syminfo.tickerid, "W", time[1], barmerge.gaps_off, barmerge.lookahead_off)
+float wPrevH = request.security(syminfo.tickerid, "W", high[2], barmerge.gaps_off, barmerge.lookahead_off)
+float wPrevL = request.security(syminfo.tickerid, "W", low[2], barmerge.gaps_off, barmerge.lookahead_off)
+
+var float c1O = na
+var float c1H = na
+var float c1L = na
+var float c1C = na
+var float c1Mid = na
+var int   c1T = na
+var int   c1Side = 0
+var int   bias = BIAS_NONE
+var int   origin = BIAS_NONE
+var float c2H = na
+var float c2L = na
+var int   c2T = na
+var bool  midReached = false
+var bool  await50 = false
+var bool  awaitResolved = false
+var float sweepPx = na
+var int   sweepSweptT = na
+var int   lastWT = na
+
+hasC1() => not na(c1T) and not na(c1H) and not na(c1L) and c1H >= c1L
+hasC2() => not na(c2T) and not na(c1T) and c2T > c1T and not na(c2H) and not na(c2L)
+isRet() => bias == BIAS_RET_BULL or bias == BIAS_RET_BEAR
+bodyHi(float o, float c) => math.max(o, c)
+bodyLo(float o, float c) => math.min(o, c)
+closeInsideC1(float c) => hasC1() and c < c1H and c > c1L
+closedBeyondC1(float c) => hasC1() and (c > c1H or c < c1L)
+bodyInsideC1(float o, float c) => hasC1() and bodyHi(o, c) < c1H and bodyLo(o, c) > c1L
+closeInsideC2(float c) => hasC2() and c < c2H and c > c2L
+closeInside1or2(float c) => closeInsideC1(c) or closeInsideC2(c)
+wickSweepHigh(float o, float h, float c, float lvl) => not na(lvl) and h > lvl and bodyHi(o, c) < lvl
+wickSweepLow(float o, float l, float c, float lvl) => not na(lvl) and l < lvl and bodyLo(o, c) > lvl
+
+bool newWeekly = not na(wT) and (na(lastWT) or wT != lastWT)
+if newWeekly and not na(wO) and not na(wH) and not na(wL) and not na(wC)
+    lastWT := wT
+    float o = wO
+    float h = wH
+    float l = wL
+    float c = wC
+    int   t = wT
+    float prevH = wPrevH
+    float prevL = wPrevL
+    float c1BodyLo = bodyLo(c1O, c1C)
+    float c1BodyHi = bodyHi(c1O, c1C)
+    bool tradesThroughBody = c1Side < 0 ? (hasC1() and c1BodyLo > 0 and l < c1BodyLo) : c1Side > 0 ? (hasC1() and c1BodyHi > 0 and h > c1BodyHi) : false
+    bool retArm = t != c1T and hasC1() and c1Side != 0 and bodyInsideC1(o, c) and (c1Side < 0 ? wickSweepLow(o, l, c, c1L) : wickSweepHigh(o, h, c, c1H))
+    bool hits50 = not na(c1Mid) and (c1Side < 0 ? (h >= c1Mid or c >= c1Mid) : c1Side > 0 ? (l <= c1Mid or c <= c1Mid) : false)
+    bool shouldAwait = c1Side < 0 ? (bias == BIAS_RET_BULL or bias == BIAS_BO_BEAR) : c1Side > 0 ? (bias == BIAS_RET_BEAR or bias == BIAS_BO_BULL) : false
+    bool startsBreaking = c1Side < 0 ? ((not na(c1L) and l < c1L) or (hasC2() and l < c2L)) : c1Side > 0 ? ((not na(c1H) and h > c1H) or (hasC2() and h > c2H)) : false
+    if not hasC1()
+        c1O := o
+        c1H := h
+        c1L := l
+        c1C := c
+        c1Mid := l + (h - l) * 0.5
+        c1T := t
+        midReached := false
+        sweepPx := na
+        sweepSweptT := na
+        await50 := false
+        awaitResolved := false
+        c2T := na
+        c2H := na
+        c2L := na
+        bias := BIAS_NONE
+        origin := BIAS_NONE
+        c1Side := c > o ? 1 : c < o ? -1 : 0
+    else
+        bool doCommit = false
+        if bias == BIAS_NONE and await50
+            if closedBeyondC1(c)
+                doCommit := true
+            else if retArm
+                if c1Side < 0
+                    sweepPx := c1L
+                    sweepSweptT := c1T
+                    c2T := t
+                    c2H := h
+                    c2L := l
+                    origin := BIAS_BO_BEAR
+                    bias := BIAS_RET_BULL
+                else if c1Side > 0
+                    sweepPx := c1H
+                    sweepSweptT := c1T
+                    c2T := t
+                    c2H := h
+                    c2L := l
+                    origin := BIAS_BO_BULL
+                    bias := BIAS_RET_BEAR
+                await50 := false
+            else if tradesThroughBody or startsBreaking or ((h > c1H or l < c1L) and closeInsideC1(c))
+                if c1Side < 0
+                    bias := BIAS_BO_BEAR
+                    origin := BIAS_BO_BEAR
+                else if c1Side > 0
+                    bias := BIAS_BO_BULL
+                    origin := BIAS_BO_BULL
+                await50 := false
+                awaitResolved := true
+        else if retArm and (bias == BIAS_NONE or bias == BIAS_BO_BEAR or bias == BIAS_BO_BULL)
+            if c1Side < 0
+                sweepPx := c1L
+                sweepSweptT := c1T
+                c2T := t
+                c2H := h
+                c2L := l
+                origin := BIAS_BO_BEAR
+                bias := BIAS_RET_BULL
+            else if c1Side > 0
+                sweepPx := c1H
+                sweepSweptT := c1T
+                c2T := t
+                c2H := h
+                c2L := l
+                origin := BIAS_BO_BULL
+                bias := BIAS_RET_BEAR
+        else if bias == BIAS_NONE
+            if closedBeyondC1(c)
+                doCommit := true
+            else if tradesThroughBody
+                if c1Side < 0
+                    bias := BIAS_BO_BEAR
+                    origin := BIAS_BO_BEAR
+                else if c1Side > 0
+                    bias := BIAS_BO_BULL
+                    origin := BIAS_BO_BULL
+        else if isRet()
+            if closedBeyondC1(c)
+                doCommit := true
+            else if tradesThroughBody or startsBreaking
+                if c1Side < 0
+                    bias := BIAS_BO_BEAR
+                    origin := BIAS_BO_BEAR
+                else if c1Side > 0
+                    bias := BIAS_BO_BULL
+                    origin := BIAS_BO_BULL
+            else if shouldAwait and hits50
+                if not awaitResolved
+                    bias := BIAS_NONE
+                    await50 := true
+                    midReached := true
+                    origin := c1Side < 0 ? BIAS_BO_BEAR : c1Side > 0 ? BIAS_BO_BULL : origin
+            else if closeInside1or2(c)
+                if bias == BIAS_RET_BULL and c1Side < 0
+                    if wickSweepHigh(o, h, c, c1H)
+                        sweepPx := c1H
+                        sweepSweptT := c1T
+                        bias := BIAS_BO_BEAR
+                        origin := BIAS_BO_BEAR
+                    else if hasC2() and wickSweepHigh(o, h, c, c2H)
+                        sweepPx := c2H
+                        sweepSweptT := c2T
+                        bias := BIAS_BO_BEAR
+                        origin := BIAS_BO_BEAR
+                else if bias == BIAS_RET_BEAR and c1Side > 0
+                    if wickSweepLow(o, l, c, c1L)
+                        sweepPx := c1L
+                        sweepSweptT := c1T
+                        bias := BIAS_BO_BULL
+                        origin := BIAS_BO_BULL
+                    else if hasC2() and wickSweepLow(o, l, c, c2L)
+                        sweepPx := c2L
+                        sweepSweptT := c2T
+                        bias := BIAS_BO_BULL
+                        origin := BIAS_BO_BULL
+        else if bias == BIAS_BO_BEAR or bias == BIAS_BO_BULL
+            if closedBeyondC1(c)
+                doCommit := true
+            else if tradesThroughBody
+                if c1Side < 0
+                    bias := BIAS_BO_BEAR
+                    origin := BIAS_BO_BEAR
+                else if c1Side > 0
+                    bias := BIAS_BO_BULL
+                    origin := BIAS_BO_BULL
+            else if shouldAwait and hits50
+                if not awaitResolved
+                    bias := BIAS_NONE
+                    await50 := true
+                    midReached := true
+                    origin := c1Side < 0 ? BIAS_BO_BEAR : c1Side > 0 ? BIAS_BO_BULL : origin
+        if await50 and bias == BIAS_NONE
+            if closedBeyondC1(c)
+                doCommit := true
+            else if retArm
+                if c1Side < 0
+                    sweepPx := c1L
+                    sweepSweptT := c1T
+                    c2T := t
+                    c2H := h
+                    c2L := l
+                    origin := BIAS_BO_BEAR
+                    bias := BIAS_RET_BULL
+                else if c1Side > 0
+                    sweepPx := c1H
+                    sweepSweptT := c1T
+                    c2T := t
+                    c2H := h
+                    c2L := l
+                    origin := BIAS_BO_BULL
+                    bias := BIAS_RET_BEAR
+                await50 := false
+            else if tradesThroughBody or startsBreaking or ((h > c1H or l < c1L) and closeInsideC1(c))
+                if c1Side < 0
+                    bias := BIAS_BO_BEAR
+                    origin := BIAS_BO_BEAR
+                else if c1Side > 0
+                    bias := BIAS_BO_BULL
+                    origin := BIAS_BO_BULL
+                await50 := false
+                awaitResolved := true
+        if doCommit
+            c1O := o
+            c1H := h
+            c1L := l
+            c1C := c
+            c1Mid := l + (h - l) * 0.5
+            c1T := t
+            midReached := false
+            sweepPx := na
+            sweepSweptT := na
+            await50 := false
+            awaitResolved := false
+            c2T := na
+            c2H := na
+            c2L := na
+            int newSide = 0
+            if not na(prevH) and not na(prevL) and prevH >= prevL
+                if c > prevH
+                    newSide := 1
+                else if c < prevL
+                    newSide := -1
+            if newSide == 0
+                newSide := c > o ? 1 : c < o ? -1 : 0
+            c1Side := newSide
+            if newSide > 0
+                bias := BIAS_BO_BULL
+                origin := BIAS_BO_BULL
+            else if newSide < 0
+                bias := BIAS_BO_BEAR
+                origin := BIAS_BO_BEAR
+        if not midReached and t != c1T and not na(c1Mid) and l <= c1Mid and h >= c1Mid
+            midReached := true
+        if retArm and bias != BIAS_NONE and t != c1T and bodyInsideC1(o, c)
+            c2T := t
+            c2H := h
+            c2L := l
+
+// ── FLIP: W Bullish -> side = +1, W Bearish -> side = -1 ──
+int weeklySide = bias == BIAS_BO_BULL or bias == BIAS_RET_BULL ? 1 : bias == BIAS_BO_BEAR or bias == BIAS_RET_BEAR ? -1 : 0
+int manual = manualSide == "Bullish" ? 1 : manualSide == "Bearish" ? -1 : 0
+int side = useWeeklyBias ? weeklySide : manual
+
+// ── CRT — ORIGINAL logic, Bearish flipped to Bullish by side ──
+float m15_o = request.security(syminfo.tickerid, "15", open,       barmerge.gaps_off, barmerge.lookahead_off)
+float m15_h = request.security(syminfo.tickerid, "15", high,       barmerge.gaps_off, barmerge.lookahead_off)
+float m15_l = request.security(syminfo.tickerid, "15", low,        barmerge.gaps_off, barmerge.lookahead_off)
+float m15_c = request.security(syminfo.tickerid, "15", close,      barmerge.gaps_off, barmerge.lookahead_off)
+int   m15_t = request.security(syminfo.tickerid, "15", time,       barmerge.gaps_off, barmerge.lookahead_off)
+
+float h4_h  = request.security(syminfo.tickerid, "240", high,      barmerge.gaps_off, barmerge.lookahead_off)
+float h4_l  = request.security(syminfo.tickerid, "240", low,       barmerge.gaps_off, barmerge.lookahead_off)
+float h4_c  = request.security(syminfo.tickerid, "240", close,     barmerge.gaps_off, barmerge.lookahead_off)
+int   h4_t  = request.security(syminfo.tickerid, "240", time,      barmerge.gaps_off, barmerge.lookahead_off)
+int   h4_tc = request.security(syminfo.tickerid, "240", time_close, barmerge.gaps_off, barmerge.lookahead_off)
+
+var float[] h4Hi = array.new_float()
+var float[] h4Lo = array.new_float()
+var float[] h4Cl = array.new_float()
+var int[]   h4Ot = array.new_int()
+var int[]   h4Ct = array.new_int()
+
+if ta.change(h4_t) != 0 and not na(h4_t) and not na(h4_h[1])
+    array.push(h4Hi, h4_h[1])
+    array.push(h4Lo, h4_l[1])
+    array.push(h4Cl, h4_c[1])
+    array.push(h4Ot, int(h4_t[1]))
+    array.push(h4Ct, int(h4_tc[1]))
+    while array.size(h4Hi) > h4Lookback
+        array.shift(h4Hi)
+        array.shift(h4Lo)
+        array.shift(h4Cl)
+        array.shift(h4Ot)
+        array.shift(h4Ct)
+
+var float[] m15O = array.new_float()
+var float[] m15H = array.new_float()
+var float[] m15L = array.new_float()
+var float[] m15C = array.new_float()
+var int[]   m15T = array.new_int()
+
+if ta.change(m15_t) != 0 and not na(m15_t) and not na(m15_h[1])
+    array.push(m15O, m15_o[1])
+    array.push(m15H, m15_h[1])
+    array.push(m15L, m15_l[1])
+    array.push(m15C, m15_c[1])
+    array.push(m15T, int(m15_t[1]))
+    while array.size(m15T) > 96
+        array.shift(m15O)
+        array.shift(m15H)
+        array.shift(m15L)
+        array.shift(m15C)
+        array.shift(m15T)
+
+isGoldM15(int t) =>
+    not na(t) and hour(t, TZ_CHI) == 0 and minute(t, TZ_CHI) == 45
+
+isWatch(int t) =>
+    not na(t) and (hour(t, TZ_NY) == 2 or hour(t, TZ_NY) == 3 or hour(t, TZ_NY) == 5 or hour(t, TZ_NY) == 6 or hour(t, TZ_NY) == 7 or hour(t, TZ_NY) == 9 or hour(t, TZ_NY) == 10 or hour(t, TZ_NY) == 11)
+
+// ORIGINAL f1 — Bearish: hi >= gold high. Bullish: exact flip, lo <= gold low.
+f1(int goldOpen, float goldExt, int sd) =>
+    int   outT = na
+    float outX = na
+    int n = array.size(h4Ot)
+    if n > 0 and goldOpen > 0 and goldExt > 0 and sd != 0
+        for i = n - 1 to 0
+            int ot = array.get(h4Ot, i)
+            int ct = array.get(h4Ct, i)
+            if ct <= goldOpen
+                if sd > 0
+                    float lo = array.get(h4Lo, i)
+                    if lo > 0 and lo <= goldExt
+                        outT := ot
+                        outX := lo
+                        break
+                else
+                    float hi = array.get(h4Hi, i)
+                    if hi > 0 and hi >= goldExt
+                        outT := ot
+                        outX := hi
+                        break
+    [outT, outX]
+
+// ORIGINAL fNext — Bearish: hi > prev. Bullish: exact flip, lo < prev.
+fNext(int prevOt, float prevExt, int sd) =>
+    int   outT = na
+    float outX = na
+    int n = array.size(h4Ot)
+    if n > 0 and not na(prevOt) and prevOt > 0 and not na(prevExt) and prevExt > 0 and sd != 0
+        for i = n - 1 to 0
+            int ot = array.get(h4Ot, i)
+            int ct = array.get(h4Ct, i)
+            if ot < prevOt and ct <= prevOt
+                if sd > 0
+                    float lo = array.get(h4Lo, i)
+                    if lo < prevExt
+                        outT := ot
+                        outX := lo
+                        break
+                else
+                    float hi = array.get(h4Hi, i)
+                    if hi > prevExt
+                        outT := ot
+                        outX := hi
+                        break
+    [outT, outX]
+
+h4End(int ot) =>
+    int ct = na
+    int n = array.size(h4Ot)
+    if n > 0 and not na(ot)
+        for i = 0 to n - 1
+            if array.get(h4Ot, i) == ot
+                ct := array.get(h4Ct, i)
+                break
+    na(ct) and not na(ot) ? ot + 14400000 : ct
+
+touches(float h, float l, float level, int sd) =>
+    not na(level) and (sd < 0 ? h >= level : l <= level)
+
+engulfs(float o, float c, float h, float l, float tH, float tL, int sd) =>
+    not na(tH) and not na(tL) and (sd < 0 ? c < tL : c > tH)
+
+var line  ln1 = na
+var line  ln2 = na
+var line  ln3 = na
+var label lb1 = na
+var label lb2 = na
+var label lb3 = na
+var box   gBox = na
+var label gLbl = na
+var line  lnM1 = na
+var label lbM1 = na
+var bool  confirmed = false
+
+if barstate.islast
+    line.delete(ln1)
+    line.delete(ln2)
+    line.delete(ln3)
+    label.delete(lb1)
+    label.delete(lb2)
+    label.delete(lb3)
+    box.delete(gBox)
+    label.delete(gLbl)
+    line.delete(lnM1)
+    label.delete(lbM1)
+    ln1 := na
+    ln2 := na
+    ln3 := na
+    lb1 := na
+    lb2 := na
+    lb3 := na
+    gBox := na
+    gLbl := na
+    lnM1 := na
+    lbM1 := na
+    confirmed := false
+
+    if side != 0
+        int   gT = na
+        float gH = na
+        float gL = na
+        if not na(m15_t) and isGoldM15(m15_t)
+            gT := m15_t
+            gH := m15_h
+            gL := m15_l
+        int nm = array.size(m15T)
+        if nm > 0
+            for i = nm - 1 to 0
+                int t = array.get(m15T, i)
+                if isGoldM15(t)
+                    gT := t
+                    gH := array.get(m15H, i)
+                    gL := array.get(m15L, i)
+                    break
+
+        if not na(gT)
+            if showGold
+                gBox := box.new(gT, gH, gT + 900000, gL, xloc = xloc.bar_time,
+                     bgcolor = clrGoldBox, border_color = color.orange, border_width = 2)
+                gLbl := label.new(gT + 450000, gH, "0:45 CST/CDT", xloc = xloc.bar_time,
+                     style = label.style_label_down, color = color.new(color.orange, 100),
+                     textcolor = color.orange, size = size.small)
+
+            float goldExt = side > 0 ? gL : gH
+
+            int   t1 = na
+            float x1 = na
+            int   t2 = na
+            float x2 = na
+            int   t3 = na
+            float x3 = na
+            [a1, b1] = f1(gT, goldExt, side)
+            t1 := a1
+            x1 := b1
+            [a2, b2] = fNext(t1, x1, side)
+            t2 := a2
+            x2 := b2
+            [a3, b3] = fNext(t2, x2, side)
+            t3 := a3
+            x3 := b3
+
+            int   confirmTouchT = na
+            float confirmM1Price = na
+            int   confirmBarT = na
+
+            if doRotate and not na(t1) and not na(x1)
+                int touchT = na
+                bool frozen = false
+                int lastBreakTime = gT
+                if nm > 0
+                    for i = 0 to nm - 1
+                        if confirmed or frozen
+                            break
+                        int barT = array.get(m15T, i)
+                        if barT < gT
+                            continue
+                        if not isWatch(barT)
+                            continue
+                        float bh = array.get(m15H, i)
+                        float bl = array.get(m15L, i)
+                        float bo = array.get(m15O, i)
+                        float bc = array.get(m15C, i)
+
+                        int nh4 = array.size(h4Ot)
+                        if nh4 > 0
+                            for h = 0 to nh4 - 1
+                                int hCt = array.get(h4Ct, h)
+                                if hCt <= lastBreakTime
+                                    continue
+                                if hCt > barT + 900000
+                                    continue
+                                int hOt = array.get(h4Ot, h)
+                                float hCl = array.get(h4Cl, h)
+                                float hHi = array.get(h4Hi, h)
+                                float hLo = array.get(h4Lo, h)
+                                bool h4Breaks = side < 0 ? hCl > x1 and hHi > x1 : hCl < x1 and hLo < x1
+                                if h4Breaks
+                                    t3 := t2
+                                    x3 := x2
+                                    t2 := t1
+                                    x2 := x1
+                                    t1 := hOt
+                                    x1 := side < 0 ? hHi : hLo
+                                    touchT := na
+                                    lastBreakTime := hCt
+                                    break
+
+                        if na(touchT)
+                            if touches(bh, bl, x1, side)
+                                touchT := barT
+                            continue
+                        if barT <= touchT
+                            continue
+
+                        float tH = na
+                        float tL = na
+                        for j = 0 to nm - 1
+                            if array.get(m15T, j) == touchT
+                                tH := array.get(m15H, j)
+                                tL := array.get(m15L, j)
+                                break
+
+                        if engulfs(bo, bc, bh, bl, tH, tL, side)
+                            float h4ClE = na
+                            float h4HiE = na
+                            float h4LoE = na
+                            int h4CtE = na
+                            int h4OtE = na
+                            if nh4 > 0
+                                for h2 = 0 to nh4 - 1
+                                    int hOt2 = array.get(h4Ot, h2)
+                                    int hCt2 = array.get(h4Ct, h2)
+                                    if barT >= hOt2 and barT < hCt2
+                                        h4ClE := array.get(h4Cl, h2)
+                                        h4HiE := array.get(h4Hi, h2)
+                                        h4LoE := array.get(h4Lo, h2)
+                                        h4CtE := hCt2
+                                        h4OtE := hOt2
+                                        break
+                            bool h4Inv = not na(h4ClE) and (side < 0 ? h4ClE > x1 : h4ClE < x1)
+                            if h4Inv
+                                t3 := t2
+                                x3 := x2
+                                t2 := t1
+                                x2 := x1
+                                t1 := h4OtE
+                                x1 := side < 0 ? h4HiE : h4LoE
+                                touchT := na
+                                lastBreakTime := h4CtE
+                                continue
+                            confirmed := true
+                            confirmTouchT := touchT
+                            confirmM1Price := side < 0 ? tL : tH
+                            confirmBarT := barT
+                            [u2, v2] = fNext(t1, x1, side)
+                            t2 := u2
+                            x2 := v2
+                            [u3, v3] = fNext(t2, x2, side)
+                            t3 := u3
+                            x3 := v3
+                            break
+
+                        if not na(x2) and touches(bh, bl, x2, side)
+                            if na(t2) or na(x2)
+                                t1 := na
+                                x1 := na
+                                t2 := na
+                                x2 := na
+                                t3 := na
+                                x3 := na
+                                frozen := true
+                                break
+                            t1 := t2
+                            x1 := x2
+                            t2 := t3
+                            x2 := x3
+                            [u2b, v2b] = fNext(t1, x1, side)
+                            t2 := u2b
+                            x2 := v2b
+                            [u3b, v3b] = fNext(t2, x2, side)
+                            t3 := u3b
+                            x3 := v3b
+                            touchT := barT
+                            continue
+
+            color c1 = confirmed ? clrLocked : clrLive
+            if not na(t1) and not na(x1)
+                int e1 = h4End(t1) + 14400000
+                ln1 := line.new(t1, x1, e1, x1, xloc = xloc.bar_time, color = c1, width = confirmed ? 3 : 2)
+                lb1 := label.new(t1, x1, "1", xloc = xloc.bar_time, style = label.style_label_left,
+                     color = color.new(c1, 100), textcolor = c1, size = size.normal)
+            if not na(t2) and not na(x2)
+                int e2 = h4End(t2)
+                ln2 := line.new(t2, x2, e2, x2, xloc = xloc.bar_time, color = clrLive, width = 2)
+                lb2 := label.new(t2, x2, "2", xloc = xloc.bar_time, style = label.style_label_left,
+                     color = color.new(clrLive, 100), textcolor = clrLive, size = size.normal)
+            if not na(t3) and not na(x3)
+                int e3 = h4End(t3)
+                ln3 := line.new(t3, x3, e3, x3, xloc = xloc.bar_time, color = clrLive, width = 2)
+                lb3 := label.new(t3, x3, "3", xloc = xloc.bar_time, style = label.style_label_left,
+                     color = color.new(clrLive, 100), textcolor = clrLive, size = size.normal)
+
+            if confirmed and not na(confirmTouchT) and not na(confirmBarT) and not na(confirmM1Price)
+                int m1End = confirmBarT + 2700000
+                lnM1 := line.new(confirmTouchT, confirmM1Price, m1End, confirmM1Price, xloc = xloc.bar_time, color = clrConfirm, width = 3, style = line.style_solid)
+                lbM1 := label.new(m1End, confirmM1Price, "M1", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.blue, 100), textcolor = color.blue, size = size.normal)
+
+// ── Weekly panel ──
+string biasWord = "Waiting"
+string retWord = "Waiting"
+color biasCol = color.gray
+color retCol = color.gray
+if bias == BIAS_BO_BULL
+    biasWord := "Bullish"
+    biasCol := color.lime
+else if bias == BIAS_BO_BEAR
+    biasWord := "Bearish"
+    biasCol := color.red
+if bias == BIAS_RET_BULL
+    retWord := "Bullish"
+    retCol := color.lime
+else if bias == BIAS_RET_BEAR
+    retWord := "Bearish"
+    retCol := color.red
+
+if showPanel
+    var table hud = table.new(position.top_right, 2, 2, bgcolor = color.new(#101418, 15))
+    if barstate.islast
+        table.cell(hud, 0, 0, "Bias [W]", text_color = color.silver, text_size = size.small)
+        table.cell(hud, 1, 0, biasWord, text_color = biasCol, text_size = size.small)
+        table.cell(hud, 0, 1, "Ret Bias [W]", text_color = color.silver, text_size = size.small)
+        table.cell(hud, 1, 1, retWord, text_color = retCol, text_size = size.small)
