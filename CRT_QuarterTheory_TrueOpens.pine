@@ -24,7 +24,7 @@ int  utcOffsetHrs = input.int(-5, "Time Zone hours (Dango UTC-5)", minval = -12,
 
 color clrYear   = input.color(color.gray,       "TYO color")
 color clrMonth  = input.color(color.purple,     "TMO color")
-color clrWeek   = input.color(color.dodgerblue, "TWO color")
+color clrWeek   = input.color(#1E90FF,          "TWO color")
 color clrDay    = input.color(color.orange,     "TDO color")
 color clrLondon = input.color(color.olive,      "LTO color")
 color clrNyAm   = input.color(color.teal,       "AMTO color")
