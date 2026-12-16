@@ -1,10 +1,10 @@
-﻿//@version=6
-// CRT Model One — London 0:45 + H4 1/2/3 + Weekly Bias Flip + Sessions + Blue Line Alert
-indicator("CRT Model One — London 1/2/3 [W Flip + Sessions]", shorttitle = "CRT", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500)
+//@version=6
+// CRT Model One — Turtle Bias + London 1/2/3 + Sessions + M1 alert
+indicator("CRT Model One — Turtle Bias + Sessions", shorttitle = "CRT", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
 
 // ── CRT + BIAS INPUTS ──
-bool   useWeeklyBias = input.bool(true, "Use Weekly Bias to flip (W Bullish = Bullish)", display = display.none)
-string manualSide    = input.string("Bearish", "Manual side (if Weekly off)", options = ["Bullish", "Bearish", "Off"], display = display.none)
+bool   useWeeklyBias = input.bool(true, "Use Turtle Bias / Ret for side", display = display.none)
+string manualSide    = input.string("Bearish", "Manual side (if Turtle Bias off)", options = ["Bullish", "Bearish", "Off"], display = display.none)
 bool   showGold   = input.bool(true, "Draw 0:45 CST/CDT gold M15 box", display = display.none)
 bool   doRotate   = input.bool(true, "Fail/rotate ladder (tap @2 → 2 becomes 1)", display = display.none)
 int    h4Lookback = input.int(64, "H4 lookback", minval = 8, maxval = 128, display = display.none)
@@ -12,8 +12,11 @@ color  clrGoldBox = input.color(color.new(color.orange, 70), "Gold box fill", di
 color  clrLive    = input.color(color.lime, "Levels 2/3 + live 1", display = display.none)
 color  clrLocked  = input.color(color.red, "Level 1 when confirmed", display = display.none)
 color  clrConfirm = input.color(color.blue, "M1 horizontal line", display = display.none)
-bool   showPanel  = input.bool(true, "Show Weekly Bias panel", display = display.none)
+string biasTfChoice = input.string("Weekly", "Turtle Bias timeframe", options = ["Weekly", "Monthly", "Daily"])
+bool   showPanel  = input.bool(true, "Show Turtle Bias panel")
 bool   enableAlert = input.bool(true, "Alert on Blue Line (M1)")
+bool   showC1     = input.bool(true, "Draw C1 box")
+bool   showMid    = input.bool(true, "Draw C1 50%")
 
 string TZ_CHI = "America/Chicago"
 string TZ_NY = "America/New_York"
@@ -50,272 +53,385 @@ thirdSessionTime  = input.session("0800-1100", "Session time", group = THIRD_SES
 thirdSessionTZ    = input.string("America/Chicago", "Session timezone", group = THIRD_SESSION_GROUP, display = display.none, tooltip = TZ_TOOLTIP_TEXT, active = showThird)
 thirdSessionColor = input.color(color.new(#089981, 65), "Session color", group = THIRD_SESSION_GROUP, display = display.none, active = showThird)
 
-// ── WEEKLY BIAS [W] ──
-int BIAS_NONE     = 0
-int BIAS_RET_BULL = 1
-int BIAS_RET_BEAR = 2
-int BIAS_BO_BULL  = 3
-int BIAS_BO_BEAR  = 4
+// =============================================================================
+// CRT Trade Manager 3.08 Turtle Bias. Chart data and MT5 quotes can differ.
+// Rebuild the same bounded closed-bar replay as the EA trading Dirs() check,
+// then apply its live rules once using the chart feed on each calculation.
+// =============================================================================
+const int BIAS_NONE = 0
+const int BIAS_RET_BULL = 1
+const int BIAS_RET_BEAR = 2
+const int BIAS_BO_BULL = 3
+const int BIAS_BO_BEAR = 4
+string biasTf = biasTfChoice == "Monthly" ? "1M" : biasTfChoice == "Daily" ? "1D" : "1W"
+int biasLookback = biasTfChoice == "Monthly" ? 24 : biasTfChoice == "Daily" ? 120 : 52
+if barstate.isfirst and (na(timeframe.in_seconds()) or timeframe.in_seconds() > timeframe.in_seconds(biasTf))
+    runtime.error("Use a time-based chart at or below the selected Turtle Bias timeframe.")
 
-float wO = request.security(syminfo.tickerid, "W", open[1], barmerge.gaps_off, barmerge.lookahead_off)
-float wH = request.security(syminfo.tickerid, "W", high[1], barmerge.gaps_off, barmerge.lookahead_off)
-float wL = request.security(syminfo.tickerid, "W", low[1], barmerge.gaps_off, barmerge.lookahead_off)
-float wC = request.security(syminfo.tickerid, "W", close[1], barmerge.gaps_off, barmerge.lookahead_off)
-int   wT = request.security(syminfo.tickerid, "W", time[1], barmerge.gaps_off, barmerge.lookahead_off)
-float wPrevH = request.security(syminfo.tickerid, "W", high[2], barmerge.gaps_off, barmerge.lookahead_off)
-float wPrevL = request.security(syminfo.tickerid, "W", low[2], barmerge.gaps_off, barmerge.lookahead_off)
+type TurtleState
+    float o = na
+    float h = na
+    float l = na
+    float c = na
+    float mid = na
+    int t = na
+    int endT = na
+    int c1side = 0
+    int bias = 0
+    int origin = 0
+    float c2h = na
+    float c2l = na
+    int c2t = na
+    bool midReached = false
+    bool await50 = false
+    bool awaitResolved = false
+    float sweepPx = na
+    int sweepT = na
+    array<float> refH = na
+    array<float> refL = na
+    array<float> refC = na
+    array<int> refT = na
 
-var float c1O = na
-var float c1H = na
-var float c1L = na
-var float c1C = na
-var float c1Mid = na
-var int   c1T = na
-var int   c1Side = 0
-var int   bias = BIAS_NONE
-var int   origin = BIAS_NONE
-var float c2H = na
-var float c2L = na
-var int   c2T = na
-var bool  midReached = false
-var bool  await50 = false
-var bool  awaitResolved = false
-var float sweepPx = na
-var int   sweepSweptT = na
-var int   lastWT = na
+method hasC1(TurtleState s) =>
+    not na(s.t) and s.h >= s.l
+method hasC2(TurtleState s) =>
+    not na(s.c2t) and not na(s.t) and s.c2t > s.t and s.c2h >= s.c2l
+method inside(TurtleState s, float c) =>
+    c < s.h and c > s.l
+method bodyInside(TurtleState s, float o, float c) =>
+    s.hasC1() and math.max(o, c) < s.h and math.min(o, c) > s.l
+wickHigh(float o, float h, float c, float level) =>
+    not na(level) and level > 0 and h > level and math.max(o, c) < level
+wickLow(float o, float l, float c, float level) =>
+    not na(level) and level > 0 and l < level and math.min(o, c) > level
+method through(TurtleState s, float l, float h) =>
+    float bodyLo = math.min(s.o, s.c)
+    float bodyHi = math.max(s.o, s.c)
+    s.hasC1() and (s.c1side < 0 ? bodyLo > 0 and l < bodyLo : s.c1side > 0 ? bodyHi > 0 and h > bodyHi : false)
+method breaking(TurtleState s, float l, float h) =>
+    s.c1side < 0 ? (s.l > 0 and l < s.l) or (s.hasC2() and l < s.c2l) : s.c1side > 0 ? (s.h > 0 and h > s.h) or (s.hasC2() and h > s.c2h) : false
+method active(TurtleState s) =>
+    s.c1side < 0 ? s.bias == BIAS_RET_BULL or s.bias == BIAS_BO_BEAR : s.c1side > 0 ? s.bias == BIAS_RET_BEAR or s.bias == BIAS_BO_BULL : false
+method hitsMid(TurtleState s, float h, float l, float c) =>
+    s.mid > 0 and (s.c1side < 0 ? h >= s.mid or c >= s.mid : s.c1side > 0 ? l <= s.mid or c <= s.mid : false)
+method restore(TurtleState s) =>
+    if s.c1side != 0
+        s.bias := s.c1side > 0 ? BIAS_BO_BULL : BIAS_BO_BEAR
+        s.origin := s.bias
+    true
+method resolve(TurtleState s) =>
+    s.restore()
+    s.await50 := false
+    s.awaitResolved := true
+    true
+method enterWait(TurtleState s) =>
+    if not s.awaitResolved
+        s.bias := BIAS_NONE
+        s.await50 := true
+        s.midReached := true
+        if s.c1side != 0
+            s.origin := s.c1side > 0 ? BIAS_BO_BULL : BIAS_BO_BEAR
+    true
+method setC2(TurtleState s, int t, float h, float l) =>
+    if not na(t) and t > 0 and (na(s.t) or t > s.t)
+        s.c2t := t
+        s.c2h := h
+        s.c2l := l
+    true
+method noteSweep(TurtleState s, float price, int swept, int sweeper) =>
+    if price > 0 and not na(swept) and swept > 0 and not na(sweeper) and sweeper >= swept
+        s.sweepPx := price
+        s.sweepT := swept
+    true
+method enterRet(TurtleState s, float h, float l, int t) =>
+    if s.c1side != 0
+        s.noteSweep(s.c1side < 0 ? s.l : s.h, s.t, t)
+        s.setC2(t, h, l)
+        s.origin := s.c1side < 0 ? BIAS_BO_BEAR : BIAS_BO_BULL
+        s.bias := s.c1side < 0 ? BIAS_RET_BULL : BIAS_RET_BEAR
+    true
+method setC1(TurtleState s, float o, float h, float l, float c, int t, int endT) =>
+    s.o := o
+    s.h := h
+    s.l := l
+    s.c := c
+    s.mid := l + (h - l) * 0.5
+    s.t := t
+    s.endT := endT
+    s.midReached := false
+    s.sweepPx := na
+    s.sweepT := na
+    s.await50 := false
+    s.awaitResolved := false
+    s.c2t := na
+    s.c2h := na
+    s.c2l := na
+    array.clear(s.refH)
+    array.clear(s.refL)
+    array.clear(s.refC)
+    array.clear(s.refT)
+    array.push(s.refH, h)
+    array.push(s.refL, l)
+    array.push(s.refC, c)
+    array.push(s.refT, t)
+    true
+method seed(TurtleState s, float o, float h, float l, float c, int t, int endT) =>
+    s.setC1(o, h, l, c, t, endT)
+    s.bias := BIAS_NONE
+    s.origin := BIAS_NONE
+    s.c1side := c > o ? 1 : c < o ? -1 : 0
+    true
+method commit(TurtleState s, float o, float h, float l, float c, int t, int endT, float ph, float pl) =>
+    s.setC1(o, h, l, c, t, endT)
+    int newSide = not na(ph) and not na(pl) and ph >= pl and (ph != 0 or pl != 0) ? (c > ph ? 1 : c < pl ? -1 : 0) : 0
+    if newSide == 0
+        newSide := c > o ? 1 : c < o ? -1 : 0
+    s.c1side := newSide
+    s.restore()
+    true
+method resolveClosed(TurtleState s, float o, float h, float l, float c, int t, int endT, float ph, float pl, bool retArm) =>
+    if s.hasC1() and (c > s.h or c < s.l)
+        s.commit(o, h, l, c, t, endT, ph, pl)
+    else if retArm
+        s.enterRet(h, l, t)
+        s.await50 := false
+    else if s.through(l, h) or s.breaking(l, h) or ((h > s.h or l < s.l) and s.inside(c))
+        s.resolve()
+    true
+method closed(TurtleState s, float o, float h, float l, float c, int t, int endT, float ph, float pl) =>
+    bool retArm = t != s.t and s.hasC1() and s.c1side != 0 and s.bodyInside(o, c) and (s.c1side < 0 ? wickLow(o, l, c, s.l) : wickHigh(o, h, c, s.h))
+    if s.bias == BIAS_NONE and s.await50
+        s.resolveClosed(o, h, l, c, t, endT, ph, pl, retArm)
+    else if retArm and (s.bias == BIAS_NONE or s.bias == BIAS_BO_BEAR or s.bias == BIAS_BO_BULL)
+        s.enterRet(h, l, t)
+    else if s.bias == BIAS_NONE
+        if s.hasC1() and (c > s.h or c < s.l)
+            s.commit(o, h, l, c, t, endT, ph, pl)
+        else if s.through(l, h)
+            s.restore()
+    else if s.bias == BIAS_RET_BULL or s.bias == BIAS_RET_BEAR
+        if s.hasC1() and (c > s.h or c < s.l)
+            s.commit(o, h, l, c, t, endT, ph, pl)
+        else if s.through(l, h) or s.breaking(l, h)
+            s.restore()
+        else if s.active() and s.hitsMid(h, l, c)
+            s.enterWait()
+        else if s.inside(c) or (s.hasC2() and c < s.c2h and c > s.c2l)
+            if s.bias == BIAS_RET_BULL and s.c1side < 0
+                if wickHigh(o, h, c, s.h)
+                    s.noteSweep(s.h, s.t, t)
+                    s.restore()
+                else if s.hasC2() and wickHigh(o, h, c, s.c2h)
+                    s.noteSweep(s.c2h, s.c2t, t)
+                    s.restore()
+            else if s.bias == BIAS_RET_BEAR and s.c1side > 0
+                if wickLow(o, l, c, s.l)
+                    s.noteSweep(s.l, s.t, t)
+                    s.restore()
+                else if s.hasC2() and wickLow(o, l, c, s.c2l)
+                    s.noteSweep(s.c2l, s.c2t, t)
+                    s.restore()
+    else if s.bias == BIAS_BO_BEAR or s.bias == BIAS_BO_BULL
+        if s.hasC1() and (c > s.h or c < s.l)
+            s.commit(o, h, l, c, t, endT, ph, pl)
+        else if s.through(l, h)
+            s.restore()
+        else if s.active() and s.hitsMid(h, l, c)
+            s.enterWait()
+    if s.await50 and s.bias == BIAS_NONE
+        s.resolveClosed(o, h, l, c, t, endT, ph, pl, retArm)
+    if not s.midReached and t != s.t and s.mid > 0 and l <= s.mid and h >= s.mid
+        s.midReached := true
+    if retArm and s.bias != BIAS_NONE and t != s.t and s.bodyInside(o, c)
+        s.setC2(t, h, l)
+    // ApplyInternalCRT: nearest prior reference through C1, after Update.
+    if (s.midReached or s.await50) and t != s.t and array.size(s.refT) > 0
+        for i = array.size(s.refT) - 1 to 0
+            float rh = array.get(s.refH, i)
+            float rl = array.get(s.refL, i)
+            float rc = array.get(s.refC, i)
+            int rt = array.get(s.refT, i)
+            bool matched = false
+            if s.await50 and s.bias == BIAS_NONE and s.c1side != 0
+                if rh < s.h and rl > s.l
+                    bool innerHigh = s.c1side < 0 and wickHigh(o, h, c, rh) and c > rl
+                    bool innerLow = s.c1side > 0 and wickLow(o, l, c, rl) and c < rh
+                    if innerHigh or innerLow
+                        s.noteSweep(innerHigh ? rh : rl, rt, t)
+                        s.resolve()
+                        if s.bodyInside(o, c)
+                            s.setC2(t, h, l)
+                        matched := true
+            else if s.midReached and s.bodyInside(o, c) and s.inside(rc)
+                bool sweepHigh = wickHigh(o, h, c, rh) and c > rl
+                bool sweepLow = wickLow(o, l, c, rl) and c < rh
+                if sweepHigh or sweepLow
+                    s.noteSweep(sweepHigh ? rh : rl, rt, t)
+                    if s.bias != BIAS_RET_BULL and s.bias != BIAS_RET_BEAR
+                        s.restore()
+                    s.setC2(t, h, l)
+                    matched := true
+            if matched
+                break
+    if t != s.t
+        array.push(s.refH, h)
+        array.push(s.refL, l)
+        array.push(s.refC, c)
+        array.push(s.refT, t)
+    true
+method live(TurtleState s, float hi, float lo, float price) =>
+    if price > 0 and s.hasC1()
+        if s.through(lo, hi)
+            if s.await50
+                s.resolve()
+            else
+                s.restore()
+                s.await50 := false
+        else if s.await50
+            if s.bias == BIAS_NONE and s.breaking(lo, hi)
+                s.resolve()
+        else if s.active() and s.hitsMid(hi, lo, price)
+            s.enterWait()
+    true
 
-hasC1() => not na(c1T) and not na(c1H) and not na(c1L) and c1H >= c1L
-hasC2() => not na(c2T) and not na(c1T) and c2T > c1T and not na(c2H) and not na(c2L)
-isRet() => bias == BIAS_RET_BULL or bias == BIAS_RET_BEAR
-bodyHi(float o, float c) => math.max(o, c)
-bodyLo(float o, float c) => math.min(o, c)
-closeInsideC1(float c) => hasC1() and c < c1H and c > c1L
-closedBeyondC1(float c) => hasC1() and (c > c1H or c < c1L)
-bodyInsideC1(float o, float c) => hasC1() and bodyHi(o, c) < c1H and bodyLo(o, c) > c1L
-closeInsideC2(float c) => hasC2() and c < c2H and c > c2L
-closeInside1or2(float c) => closeInsideC1(c) or closeInsideC2(c)
-wickSweepHigh(float o, float h, float c, float lvl) => not na(lvl) and h > lvl and bodyHi(o, c) < lvl
-wickSweepLow(float o, float l, float c, float lvl) => not na(lvl) and l < lvl and bodyLo(o, c) > lvl
+// Replay in the bias-timeframe context and return only scalar state. All
+// replayed OHLC values are from closed bars; no future HTF prices are used.
+replayClosed(int count) =>
+    TurtleState s = TurtleState.new(refH = array.new_float(), refL = array.new_float(), refC = array.new_float(), refT = array.new_int())
+    int oldest = math.min(count, bar_index)
+    bool ready = oldest >= 2 and not na(time[oldest])
+    if ready
+        s.seed(open[oldest], high[oldest], low[oldest], close[oldest], time[oldest], time_close[oldest])
+        for i = oldest - 1 to 1
+            s.closed(open[i], high[i], low[i], close[i], time[i], time_close[i], high[i + 1], low[i + 1])
+    [ready, s.o, s.h, s.l, s.c, s.mid, s.t, s.endT, s.c1side, s.bias, s.origin, s.c2h, s.c2l, s.c2t, s.midReached, s.await50, s.awaitResolved, s.sweepPx, s.sweepT]
 
-bool newWeekly = not na(wT) and (na(lastWT) or wT != lastWT)
-if newWeekly and not na(wO) and not na(wH) and not na(wL) and not na(wC)
-    lastWT := wT
-    float o = wO
-    float h = wH
-    float l = wL
-    float c = wC
-    int   t = wT
-    float prevH = wPrevH
-    float prevL = wPrevL
-    float c1BodyLo = bodyLo(c1O, c1C)
-    float c1BodyHi = bodyHi(c1O, c1C)
-    bool tradesThroughBody = c1Side < 0 ? (hasC1() and c1BodyLo > 0 and l < c1BodyLo) : c1Side > 0 ? (hasC1() and c1BodyHi > 0 and h > c1BodyHi) : false
-    bool retArm = t != c1T and hasC1() and c1Side != 0 and bodyInsideC1(o, c) and (c1Side < 0 ? wickSweepLow(o, l, c, c1L) : wickSweepHigh(o, h, c, c1H))
-    bool hits50 = not na(c1Mid) and (c1Side < 0 ? (h >= c1Mid or c >= c1Mid) : c1Side > 0 ? (l <= c1Mid or c <= c1Mid) : false)
-    bool shouldAwait = c1Side < 0 ? (bias == BIAS_RET_BULL or bias == BIAS_BO_BEAR) : c1Side > 0 ? (bias == BIAS_RET_BEAR or bias == BIAS_BO_BULL) : false
-    bool startsBreaking = c1Side < 0 ? ((not na(c1L) and l < c1L) or (hasC2() and l < c2L)) : c1Side > 0 ? ((not na(c1H) and h > c1H) or (hasC2() and h > c2H)) : false
-    if not hasC1()
-        c1O := o
-        c1H := h
-        c1L := l
-        c1C := c
-        c1Mid := l + (h - l) * 0.5
-        c1T := t
-        midReached := false
-        sweepPx := na
-        sweepSweptT := na
-        await50 := false
-        awaitResolved := false
-        c2T := na
-        c2H := na
-        c2L := na
-        bias := BIAS_NONE
-        origin := BIAS_NONE
-        c1Side := c > o ? 1 : c < o ? -1 : 0
+[replayReady, replayO, replayH, replayL, replayC, replayMid, replayT, replayEnd, replaySide, replayBias, replayOrigin, replayC2H, replayC2L, replayC2T, replayMidReached, replayAwait, replayResolved, replaySweepPx, replaySweepT] = request.security(syminfo.tickerid, biasTf, replayClosed(biasLookback), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+TurtleState turtle = TurtleState.new(o = replayO, h = replayH, l = replayL, c = replayC, mid = replayMid, t = replayT, endT = replayEnd, c1side = replaySide, bias = replayBias, origin = replayOrigin, c2h = replayC2H, c2l = replayC2L, c2t = replayC2T, midReached = replayMidReached, await50 = replayAwait, awaitResolved = replayResolved, sweepPx = replaySweepPx, sweepT = replaySweepT, refH = array.new_float(), refL = array.new_float(), refC = array.new_float(), refT = array.new_int())
+
+// Cumulative chart highs/lows approximate MT5's current HTF high/low without
+// historical lookahead. Realtime uses the current chart bar's high and low.
+int currentT = time(biasTf)
+var int liveT = na
+var float liveH = na
+var float liveL = na
+if not na(currentT)
+    if na(liveT) or currentT != liveT
+        liveT := currentT
+        liveH := high
+        liveL := low
     else
-        bool doCommit = false
-        if bias == BIAS_NONE and await50
-            if closedBeyondC1(c)
-                doCommit := true
-            else if retArm
-                if c1Side < 0
-                    sweepPx := c1L
-                    sweepSweptT := c1T
-                    c2T := t
-                    c2H := h
-                    c2L := l
-                    origin := BIAS_BO_BEAR
-                    bias := BIAS_RET_BULL
-                else if c1Side > 0
-                    sweepPx := c1H
-                    sweepSweptT := c1T
-                    c2T := t
-                    c2H := h
-                    c2L := l
-                    origin := BIAS_BO_BULL
-                    bias := BIAS_RET_BEAR
-                await50 := false
-            else if tradesThroughBody or startsBreaking or ((h > c1H or l < c1L) and closeInsideC1(c))
-                if c1Side < 0
-                    bias := BIAS_BO_BEAR
-                    origin := BIAS_BO_BEAR
-                else if c1Side > 0
-                    bias := BIAS_BO_BULL
-                    origin := BIAS_BO_BULL
-                await50 := false
-                awaitResolved := true
-        else if retArm and (bias == BIAS_NONE or bias == BIAS_BO_BEAR or bias == BIAS_BO_BULL)
-            if c1Side < 0
-                sweepPx := c1L
-                sweepSweptT := c1T
-                c2T := t
-                c2H := h
-                c2L := l
-                origin := BIAS_BO_BEAR
-                bias := BIAS_RET_BULL
-            else if c1Side > 0
-                sweepPx := c1H
-                sweepSweptT := c1T
-                c2T := t
-                c2H := h
-                c2L := l
-                origin := BIAS_BO_BULL
-                bias := BIAS_RET_BEAR
-        else if bias == BIAS_NONE
-            if closedBeyondC1(c)
-                doCommit := true
-            else if tradesThroughBody
-                if c1Side < 0
-                    bias := BIAS_BO_BEAR
-                    origin := BIAS_BO_BEAR
-                else if c1Side > 0
-                    bias := BIAS_BO_BULL
-                    origin := BIAS_BO_BULL
-        else if isRet()
-            if closedBeyondC1(c)
-                doCommit := true
-            else if tradesThroughBody or startsBreaking
-                if c1Side < 0
-                    bias := BIAS_BO_BEAR
-                    origin := BIAS_BO_BEAR
-                else if c1Side > 0
-                    bias := BIAS_BO_BULL
-                    origin := BIAS_BO_BULL
-            else if shouldAwait and hits50
-                if not awaitResolved
-                    bias := BIAS_NONE
-                    await50 := true
-                    midReached := true
-                    origin := c1Side < 0 ? BIAS_BO_BEAR : c1Side > 0 ? BIAS_BO_BULL : origin
-            else if closeInside1or2(c)
-                if bias == BIAS_RET_BULL and c1Side < 0
-                    if wickSweepHigh(o, h, c, c1H)
-                        sweepPx := c1H
-                        sweepSweptT := c1T
-                        bias := BIAS_BO_BEAR
-                        origin := BIAS_BO_BEAR
-                    else if hasC2() and wickSweepHigh(o, h, c, c2H)
-                        sweepPx := c2H
-                        sweepSweptT := c2T
-                        bias := BIAS_BO_BEAR
-                        origin := BIAS_BO_BEAR
-                else if bias == BIAS_RET_BEAR and c1Side > 0
-                    if wickSweepLow(o, l, c, c1L)
-                        sweepPx := c1L
-                        sweepSweptT := c1T
-                        bias := BIAS_BO_BULL
-                        origin := BIAS_BO_BULL
-                    else if hasC2() and wickSweepLow(o, l, c, c2L)
-                        sweepPx := c2L
-                        sweepSweptT := c2T
-                        bias := BIAS_BO_BULL
-                        origin := BIAS_BO_BULL
-        else if bias == BIAS_BO_BEAR or bias == BIAS_BO_BULL
-            if closedBeyondC1(c)
-                doCommit := true
-            else if tradesThroughBody
-                if c1Side < 0
-                    bias := BIAS_BO_BEAR
-                    origin := BIAS_BO_BEAR
-                else if c1Side > 0
-                    bias := BIAS_BO_BULL
-                    origin := BIAS_BO_BULL
-            else if shouldAwait and hits50
-                if not awaitResolved
-                    bias := BIAS_NONE
-                    await50 := true
-                    midReached := true
-                    origin := c1Side < 0 ? BIAS_BO_BEAR : c1Side > 0 ? BIAS_BO_BULL : origin
-        if await50 and bias == BIAS_NONE
-            if closedBeyondC1(c)
-                doCommit := true
-            else if retArm
-                if c1Side < 0
-                    sweepPx := c1L
-                    sweepSweptT := c1T
-                    c2T := t
-                    c2H := h
-                    c2L := l
-                    origin := BIAS_BO_BEAR
-                    bias := BIAS_RET_BULL
-                else if c1Side > 0
-                    sweepPx := c1H
-                    sweepSweptT := c1T
-                    c2T := t
-                    c2H := h
-                    c2L := l
-                    origin := BIAS_BO_BULL
-                    bias := BIAS_RET_BEAR
-                await50 := false
-            else if tradesThroughBody or startsBreaking or ((h > c1H or l < c1L) and closeInsideC1(c))
-                if c1Side < 0
-                    bias := BIAS_BO_BEAR
-                    origin := BIAS_BO_BEAR
-                else if c1Side > 0
-                    bias := BIAS_BO_BULL
-                    origin := BIAS_BO_BULL
-                await50 := false
-                awaitResolved := true
-        if doCommit
-            c1O := o
-            c1H := h
-            c1L := l
-            c1C := c
-            c1Mid := l + (h - l) * 0.5
-            c1T := t
-            midReached := false
-            sweepPx := na
-            sweepSweptT := na
-            await50 := false
-            awaitResolved := false
-            c2T := na
-            c2H := na
-            c2L := na
-            int newSide = 0
-            if not na(prevH) and not na(prevL) and prevH >= prevL
-                if c > prevH
-                    newSide := 1
-                else if c < prevL
-                    newSide := -1
-            if newSide == 0
-                newSide := c > o ? 1 : c < o ? -1 : 0
-            c1Side := newSide
-            if newSide > 0
-                bias := BIAS_BO_BULL
-                origin := BIAS_BO_BULL
-            else if newSide < 0
-                bias := BIAS_BO_BEAR
-                origin := BIAS_BO_BEAR
-        if not midReached and t != c1T and not na(c1Mid) and l <= c1Mid and h >= c1Mid
-            midReached := true
-        if retArm and bias != BIAS_NONE and t != c1T and bodyInsideC1(o, c)
-            c2T := t
-            c2H := h
-            c2L := l
+        liveH := math.max(liveH, high)
+        liveL := math.min(liveL, low)
+    if replayReady
+        turtle.live(liveH, liveL, close)
 
-int weeklySide = bias == BIAS_BO_BULL or bias == BIAS_RET_BULL ? 1 : bias == BIAS_BO_BEAR or bias == BIAS_RET_BEAR ? -1 : 0
+string biasWord = turtle.bias == BIAS_BO_BULL ? "Bullish" : turtle.bias == BIAS_BO_BEAR ? "Bearish" : "Waiting"
+string retWord = turtle.bias == BIAS_RET_BULL ? "Bullish" : turtle.bias == BIAS_RET_BEAR ? "Bearish" : "Waiting"
+color biasCol = turtle.bias == BIAS_BO_BULL ? color.lime : turtle.bias == BIAS_BO_BEAR ? color.red : color.gray
+color retCol = turtle.bias == BIAS_RET_BULL ? color.lime : turtle.bias == BIAS_RET_BEAR ? color.red : color.gray
+var box c1Box = na
+var line midLn = na
+var line sweepLn = na
+if barstate.islast
+    box.delete(c1Box)
+    line.delete(midLn)
+    line.delete(sweepLn)
+    c1Box := na
+    midLn := na
+    sweepLn := na
+    if turtle.hasC1() and not na(turtle.endT)
+        if showC1
+            c1Box := box.new(turtle.t, turtle.h, turtle.endT, turtle.l, xloc = xloc.bar_time, border_color = color.teal, bgcolor = color.new(color.teal, 70), border_width = 2)
+        if showMid
+            midLn := line.new(turtle.t, turtle.mid, turtle.endT, turtle.mid, xloc = xloc.bar_time, color = color.orange, style = line.style_solid, width = 2)
+        if not na(turtle.sweepPx) and not na(turtle.sweepT) and turtle.hasC2()
+            sweepLn := line.new(turtle.sweepT, turtle.sweepPx, turtle.endT, turtle.sweepPx, xloc = xloc.bar_time, color = color.red, width = 2)
+if showPanel
+    var table hud = table.new(position.top_right, 2, 2, bgcolor = color.new(#101418, 15))
+    if barstate.islast
+        string tfLabel = biasTfChoice == "Monthly" ? "MN" : biasTfChoice == "Daily" ? "D" : "W"
+        table.cell(hud, 0, 0, "Bias [" + tfLabel + "]", text_color = color.silver, text_size = size.small)
+        table.cell(hud, 1, 0, biasWord, text_color = biasCol, text_size = size.small)
+        table.cell(hud, 0, 1, "Ret Bias [" + tfLabel + "]", text_color = color.silver, text_size = size.small)
+        table.cell(hud, 1, 1, retWord, text_color = retCol, text_size = size.small)
+
+// Current BO first, otherwise current Ret; Waiting is neutral (no old lock).
+int biasSide = turtle.bias == BIAS_BO_BULL ? 1 : turtle.bias == BIAS_BO_BEAR ? -1 : 0
+int retSide = turtle.bias == BIAS_RET_BULL ? 1 : turtle.bias == BIAS_RET_BEAR ? -1 : 0
 int manual = manualSide == "Bullish" ? 1 : manualSide == "Bearish" ? -1 : 0
-int side = useWeeklyBias ? weeklySide : manual
+int side = useWeeklyBias ? (biasSide != 0 ? biasSide : retSide) : manual
+
+// ── TRUE OPENS ──
+const string TRUE_OPEN_GROUP = "True Opens"
+bool showTrueOpens = input.bool(true, "Show True Opens", group = TRUE_OPEN_GROUP)
+bool showTrueDaily = input.bool(true, "Daily", group = TRUE_OPEN_GROUP)
+bool showTrueWeekly = input.bool(true, "Weekly", group = TRUE_OPEN_GROUP)
+bool showTrueMonthly = input.bool(true, "Monthly", group = TRUE_OPEN_GROUP)
+int trueOpenUtcOffset = input.int(-5, "UTC offset (fixed hours)", minval = -12, maxval = 14, group = TRUE_OPEN_GROUP)
+int trueOpenLineBars = input.int(20, "Line length (chart bars)", minval = 1, maxval = 500, group = TRUE_OPEN_GROUP)
+string trueOpenTz = "UTC" + (trueOpenUtcOffset >= 0 ? "+" : "") + str.tostring(trueOpenUtcOffset)
+
+trueMonthlyTime(int yearValue, int monthValue, string tz) =>
+    int first = timestamp(tz, yearValue, monthValue, 1, 0, 0)
+    int offset = (dayofweek.monday - dayofweek(first, tz) + 7) % 7
+    first + (offset + 7) * 86400000
+
+trueOpenValues(string tz) =>
+    int wallYear = year(time, tz)
+    int wallMonth = month(time, tz)
+    int midnight = timestamp(tz, wallYear, wallMonth, dayofmonth(time, tz), 0, 0)
+    int mondayOffset = (dayofweek(time, tz) - dayofweek.monday + 7) % 7
+    int weeklyTime = midnight - mondayOffset * 86400000 + 18 * 3600000
+    if weeklyTime > time
+        weeklyTime -= 7 * 86400000
+    int monthlyTime = trueMonthlyTime(wallYear, wallMonth, tz)
+    if monthlyTime > time
+        int previousMonth = timestamp(tz, wallYear, wallMonth, 1, 0, 0) - 86400000
+        monthlyTime := trueMonthlyTime(year(previousMonth, tz), month(previousMonth, tz), tz)
+    var float dailyPrice = na
+    var float weeklyPrice = na
+    var float monthlyPrice = na
+    var int dailyBar = na
+    var int weeklyBar = na
+    var int monthlyBar = na
+    if not na(time[1])
+        if time[1] < midnight and time >= midnight
+            dailyPrice := time == midnight ? open : open[1]
+            dailyBar := time == midnight ? time : time[1]
+        if time[1] < weeklyTime and time >= weeklyTime
+            weeklyPrice := time == weeklyTime ? open : open[1]
+            weeklyBar := time == weeklyTime ? time : time[1]
+        if time[1] < monthlyTime and time >= monthlyTime
+            monthlyPrice := time == monthlyTime ? open : open[1]
+            monthlyBar := time == monthlyTime ? time : time[1]
+    [dailyPrice, dailyBar, weeklyPrice, weeklyBar, monthlyPrice, monthlyBar]
+
+// Only bar opens and timestamps are requested, so no future high/low/close leaks.
+[trueDay, trueDayBar, trueWeek, trueWeekBar, trueMonth, trueMonthBar] = request.security(syminfo.tickerid, "15", trueOpenValues(trueOpenTz), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+var line trueDayLine = na
+var line trueWeekLine = na
+var line trueMonthLine = na
+var label trueDayLabel = na
+var label trueWeekLabel = na
+var label trueMonthLabel = na
+if barstate.islast
+    line.delete(trueDayLine)
+    line.delete(trueWeekLine)
+    line.delete(trueMonthLine)
+    label.delete(trueDayLabel)
+    label.delete(trueWeekLabel)
+    label.delete(trueMonthLabel)
+    int lineLength = int(timeframe.in_seconds() * 1000 * trueOpenLineBars)
+    if showTrueOpens and showTrueDaily and not na(trueDay) and not na(trueDayBar)
+        trueDayLine := line.new(trueDayBar, trueDay, trueDayBar + lineLength, trueDay, xloc = xloc.bar_time, color = color.orange, width = 2)
+        trueDayLabel := label.new(trueDayBar + lineLength, trueDay, "TDO", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.orange, 100), textcolor = color.orange, size = size.small)
+    if showTrueOpens and showTrueWeekly and not na(trueWeek) and not na(trueWeekBar)
+        trueWeekLine := line.new(trueWeekBar, trueWeek, trueWeekBar + lineLength, trueWeek, xloc = xloc.bar_time, color = color.blue, width = 2)
+        trueWeekLabel := label.new(trueWeekBar + lineLength, trueWeek, "TWO", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.blue, 100), textcolor = color.blue, size = size.small)
+    if showTrueOpens and showTrueMonthly and not na(trueMonth) and not na(trueMonthBar)
+        trueMonthLine := line.new(trueMonthBar, trueMonth, trueMonthBar + lineLength, trueMonth, xloc = xloc.bar_time, color = color.purple, width = 2)
+        trueMonthLabel := label.new(trueMonthBar + lineLength, trueMonth, "TMO", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.purple, 100), textcolor = color.purple, size = size.small)
 
 // ── CRT ──
 float m15_o = request.security(syminfo.tickerid, "15", open,       barmerge.gaps_off, barmerge.lookahead_off)
@@ -449,6 +565,24 @@ var label lbM1 = na
 var bool  confirmed = false
 var int   lastAlertTouch = na
 var int   lastAlertBar = na
+
+// Include newly closed higher-timeframe candles on the closing chart update.
+bool atM15Close = barstate.islast and barstate.isconfirmed and timeframe.in_seconds() <= 900 and time_close == time_close("15")
+bool addClosedM15 = atM15Close and not na(m15_t) and not na(m15_o) and not na(m15_h) and not na(m15_l) and not na(m15_c) and (array.size(m15T) == 0 or array.get(m15T, array.size(m15T) - 1) != m15_t)
+bool atH4Close = atM15Close and time_close == time_close("240")
+bool addClosedH4 = atH4Close and not na(h4_t) and not na(h4_tc) and not na(h4_h) and not na(h4_l) and not na(h4_c) and (array.size(h4Ot) == 0 or array.get(h4Ot, array.size(h4Ot) - 1) != h4_t)
+if addClosedM15
+    array.push(m15O, m15_o)
+    array.push(m15H, m15_h)
+    array.push(m15L, m15_l)
+    array.push(m15C, m15_c)
+    array.push(m15T, m15_t)
+if addClosedH4
+    array.push(h4Hi, h4_h)
+    array.push(h4Lo, h4_l)
+    array.push(h4Cl, h4_c)
+    array.push(h4Ot, h4_t)
+    array.push(h4Ct, h4_tc)
 
 if barstate.islast
     line.delete(ln1)
@@ -641,12 +775,12 @@ if barstate.islast
                             touchT := barT
                             continue
 
-            color c1 = confirmed ? clrLocked : clrLive
+            color c1clr = confirmed ? clrLocked : clrLive
             if not na(t1) and not na(x1)
                 int e1 = h4End(t1) + 14400000
-                ln1 := line.new(t1, x1, e1, x1, xloc = xloc.bar_time, color = c1, width = confirmed ? 3 : 2)
+                ln1 := line.new(t1, x1, e1, x1, xloc = xloc.bar_time, color = c1clr, width = confirmed ? 3 : 2)
                 lb1 := label.new(t1, x1, "1", xloc = xloc.bar_time, style = label.style_label_left,
-                     color = color.new(c1, 100), textcolor = c1, size = size.normal)
+                     color = color.new(c1clr, 100), textcolor = c1clr, size = size.normal)
             if not na(t2) and not na(x2)
                 int e2 = h4End(t2)
                 ln2 := line.new(t2, x2, e2, x2, xloc = xloc.bar_time, color = clrLive, width = 2)
@@ -662,38 +796,25 @@ if barstate.islast
                 int m1End = confirmBarT + 2700000
                 lnM1 := line.new(confirmTouchT, confirmM1Price, m1End, confirmM1Price, xloc = xloc.bar_time, color = clrConfirm, width = 3, style = line.style_solid)
                 lbM1 := label.new(m1End, confirmM1Price, "M1", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.blue, 100), textcolor = color.blue, size = size.normal)
-                // ── ALERT — moment blue line comes out ──
-                if enableAlert and (na(lastAlertTouch) or confirmTouchT != lastAlertTouch or confirmBarT != lastAlertBar)
+                // ── ALERT — exactly ONCE per blue line, on bar close only ──
+                if enableAlert and barstate.isconfirmed and (na(lastAlertTouch) or confirmTouchT != lastAlertTouch or confirmBarT != lastAlertBar)
                     lastAlertTouch := confirmTouchT
                     lastAlertBar := confirmBarT
                     string dir = side < 0 ? "SELLING" : "BUYING"
-                    alert("CRT " + syminfo.ticker + " - " + dir + " - Blue Line / M1 Confirmed", alert.freq_once_per_bar)
+                    alert("CRT " + syminfo.ticker + " - " + dir + " - Blue Line / M1 Confirmed", alert.freq_once_per_bar_close)
 
-// ── Weekly panel ──
-string biasWord = "Waiting"
-string retWord = "Waiting"
-color biasCol = color.gray
-color retCol = color.gray
-if bias == BIAS_BO_BULL
-    biasWord := "Bullish"
-    biasCol := color.lime
-else if bias == BIAS_BO_BEAR
-    biasWord := "Bearish"
-    biasCol := color.red
-if bias == BIAS_RET_BULL
-    retWord := "Bullish"
-    retCol := color.lime
-else if bias == BIAS_RET_BEAR
-    retWord := "Bearish"
-    retCol := color.red
-
-if showPanel
-    var table hud = table.new(position.top_right, 2, 2, bgcolor = color.new(#101418, 15))
-    if barstate.islast
-        table.cell(hud, 0, 0, "Bias [W]", text_color = color.silver, text_size = size.small)
-        table.cell(hud, 1, 0, biasWord, text_color = biasCol, text_size = size.small)
-        table.cell(hud, 0, 1, "Ret Bias [W]", text_color = color.silver, text_size = size.small)
-        table.cell(hud, 1, 1, retWord, text_color = retCol, text_size = size.small)
+if addClosedM15
+    array.pop(m15O)
+    array.pop(m15H)
+    array.pop(m15L)
+    array.pop(m15C)
+    array.pop(m15T)
+if addClosedH4
+    array.pop(h4Hi)
+    array.pop(h4Lo)
+    array.pop(h4Cl)
+    array.pop(h4Ot)
+    array.pop(h4Ct)
 
 // ── SESSIONS ──
 type SessionDisplay
