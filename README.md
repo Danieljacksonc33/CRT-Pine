@@ -20,7 +20,7 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 | [`CRT_ModelOne_London_123_WFlip.pine`](CRT_ModelOne_London_123_WFlip.pine) | **v6** · London **0:45 Chicago** gold M15 + H4 **1 / 2 / 3** + **M1** blue-line alert; daily, weekly, or monthly Bias / Ret; True Open lines; session overlays. Legend shorttitle: `CRT`. |
 | [`CRT_Trading_Sessions.pine`](CRT_Trading_Sessions.pine) | **v6** · Standalone **Trading sessions** (London / Break / NY CST shades, O/C, range, avg). |
 
-**How to use:** TradingView → Pine Editor → paste file → Add to chart. Use a **1-minute time-based chart** for the intended confirmation-close timing. TradingView compilation and live timing have not been independently verified.
+**How to use:** TradingView → Pine Editor → paste file → Add to chart. Use a **1-minute time-based chart** for the intended confirmation-close timing. Delete any old alert and create a new **Any alert() function call** alert; existing alerts retain the previous script snapshot. The alert is designed for the first available update after the M15 confirmation closes, but feed and notification delays can occur. TradingView compilation and live timing have not been independently verified.
 
 ---
 
@@ -35,6 +35,7 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 - [x] Gold candle **0:45 CST/CDT**
 - [x] H4 ladder **1 / 2 / 3** (`f1` / `fNext`)
 - [x] Fail/rotate, H4 break-while-waiting, engulf + H4 override
+- [x] An H4 sweep of level 1 before confirmation promotes that candle's extreme to level 1 after the H4 closes
 - [x] Confirm → level **1** red + blue **M1**
 - [x] Watch windows for rotate/confirm (NY clock hours)
 
@@ -46,9 +47,9 @@ Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo hol
 - [x] Optional daily, weekly and monthly True Open overlays, each with a switch and a master switch. Default fixed UTC-5: daily 00:00, weekly Monday 18:00, monthly second Monday 00:00.
 
 ### Alert / Quarter Theory / trade logic
-- [x] Pine **alert on Blue Line / M1** confirm (`CRT TICKER - BUYING|SELLING - Blue Line / M1 Confirmed`)
+- [x] Pine **alert on Blue Line / M1** confirm (`CRT TICKER - BUYING|SELLING - Blue Line / M1 Confirmed`), only for buys below or sells above the weekly True Open. Equality or missing weekly data blocks the alert, not the blue line.
 - [ ] Pine alerts for Bias / Ret change and level tap
-- [x] **Quarter Theory** daily, weekly and monthly True Open overlays (display only, not entry filters)
+- [x] **Quarter Theory** daily, weekly and monthly True Open overlays (weekly open also filters blue-line alerts)
 - [ ] True Open entry filters
 - [ ] Full CRT **Entry 1** (sweep → close inside → key zone) as Pine
 - [ ] **Entry 2** (tap 1/2/3 + quarterly + TP = weekly DOL) — marks only so far

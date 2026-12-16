@@ -471,18 +471,46 @@ var float[] m15L = array.new_float()
 var float[] m15C = array.new_float()
 var int[]   m15T = array.new_int()
 
-if ta.change(m15_t) != 0 and not na(m15_t) and not na(m15_h[1])
+bool chartIsM1 = timeframe.in_seconds() == 60
+int chartM15Start = time("15")
+var int assembledM15T = na
+var float assembledM15O = na
+var float assembledM15H = na
+var float assembledM15L = na
+var float assembledM15C = na
+var bool assembledM15Complete = false
+if chartIsM1 and not na(chartM15Start)
+    if na(assembledM15T) or chartM15Start != assembledM15T
+        assembledM15T := chartM15Start
+        assembledM15O := open
+        assembledM15H := high
+        assembledM15L := low
+        assembledM15C := close
+        assembledM15Complete := time == chartM15Start
+    else
+        assembledM15H := math.max(assembledM15H, high)
+        assembledM15L := math.min(assembledM15L, low)
+        assembledM15C := close
+
+bool m15Changed = ta.change(m15_t) != 0
+if chartIsM1 and barstate.isconfirmed and assembledM15Complete and time_close == time_close("15")
+    array.push(m15O, assembledM15O)
+    array.push(m15H, assembledM15H)
+    array.push(m15L, assembledM15L)
+    array.push(m15C, assembledM15C)
+    array.push(m15T, assembledM15T)
+else if not chartIsM1 and m15Changed and not na(m15_t) and not na(m15_h[1])
     array.push(m15O, m15_o[1])
     array.push(m15H, m15_h[1])
     array.push(m15L, m15_l[1])
     array.push(m15C, m15_c[1])
     array.push(m15T, int(m15_t[1]))
-    while array.size(m15T) > 96
-        array.shift(m15O)
-        array.shift(m15H)
-        array.shift(m15L)
-        array.shift(m15C)
-        array.shift(m15T)
+while array.size(m15T) > 96
+    array.shift(m15O)
+    array.shift(m15H)
+    array.shift(m15L)
+    array.shift(m15C)
+    array.shift(m15T)
 
 isGoldM15(int t) =>
     not na(t) and hour(t, TZ_CHI) == 0 and minute(t, TZ_CHI) == 45
@@ -563,12 +591,12 @@ var label gLbl = na
 var line  lnM1 = na
 var label lbM1 = na
 var bool  confirmed = false
-var int   lastAlertTouch = na
-var int   lastAlertBar = na
+varip int lastAlertTouch = na
+varip int lastAlertBar = na
 
 // Include newly closed higher-timeframe candles on the closing chart update.
 bool atM15Close = barstate.islast and barstate.isconfirmed and timeframe.in_seconds() <= 900 and time_close == time_close("15")
-bool addClosedM15 = atM15Close and not na(m15_t) and not na(m15_o) and not na(m15_h) and not na(m15_l) and not na(m15_c) and (array.size(m15T) == 0 or array.get(m15T, array.size(m15T) - 1) != m15_t)
+bool addClosedM15 = not chartIsM1 and atM15Close and not na(m15_t) and not na(m15_o) and not na(m15_h) and not na(m15_l) and not na(m15_c) and (array.size(m15T) == 0 or array.get(m15T, array.size(m15T) - 1) != m15_t)
 bool atH4Close = atM15Close and time_close == time_close("240")
 bool addClosedH4 = atH4Close and not na(h4_t) and not na(h4_tc) and not na(h4_h) and not na(h4_l) and not na(h4_c) and (array.size(h4Ot) == 0 or array.get(h4Ot, array.size(h4Ot) - 1) != h4_t)
 if addClosedM15
@@ -659,6 +687,10 @@ if barstate.islast
                 int touchT = na
                 bool frozen = false
                 int lastBreakTime = gT
+                array<int> sweepH4Times = array.new_int()
+                array<float> sweepH4Level1 = array.new_float()
+                array<float> sweepH4High = array.new_float()
+                array<float> sweepH4Low = array.new_float()
                 if nm > 0
                     for i = 0 to nm - 1
                         if confirmed or frozen
@@ -666,14 +698,29 @@ if barstate.islast
                         int barT = array.get(m15T, i)
                         if barT < gT
                             continue
-                        if not isWatch(barT)
-                            continue
                         float bh = array.get(m15H, i)
                         float bl = array.get(m15L, i)
                         float bo = array.get(m15O, i)
                         float bc = array.get(m15C, i)
 
                         int nh4 = array.size(h4Ot)
+                        if nh4 > 0
+                            for h = 0 to nh4 - 1
+                                int trackedOpen = array.get(h4Ot, h)
+                                int trackedClose = array.get(h4Ct, h)
+                                if barT >= trackedOpen and barT < trackedClose
+                                    int trackedIndex = array.indexof(sweepH4Times, trackedOpen)
+                                    if trackedIndex < 0
+                                        array.push(sweepH4Times, trackedOpen)
+                                        array.push(sweepH4Level1, x1)
+                                        array.push(sweepH4High, bh)
+                                        array.push(sweepH4Low, bl)
+                                    else
+                                        array.set(sweepH4High, trackedIndex, math.max(array.get(sweepH4High, trackedIndex), bh))
+                                        array.set(sweepH4Low, trackedIndex, math.min(array.get(sweepH4Low, trackedIndex), bl))
+                                    break
+                        bool inWatch = isWatch(barT)
+                        bool sweptLevelRotation = false
                         if nh4 > 0
                             for h = 0 to nh4 - 1
                                 int hCt = array.get(h4Ct, h)
@@ -685,8 +732,24 @@ if barstate.islast
                                 float hCl = array.get(h4Cl, h)
                                 float hHi = array.get(h4Hi, h)
                                 float hLo = array.get(h4Lo, h)
-                                bool h4Breaks = side < 0 ? hCl > x1 and hHi > x1 : hCl < x1 and hLo < x1
-                                if h4Breaks
+                                bool h4Breaks = inWatch and (side < 0 ? hCl > x1 and hHi > x1 : hCl < x1 and hLo < x1)
+                                int trackedIndex = array.indexof(sweepH4Times, hOt)
+                                float priorLevel1 = trackedIndex >= 0 ? array.get(sweepH4Level1, trackedIndex) : na
+                                bool h4SweptLevel = trackedIndex >= 0 and not na(priorLevel1) and (side < 0 ? array.get(sweepH4High, trackedIndex) > priorLevel1 : array.get(sweepH4Low, trackedIndex) < priorLevel1)
+                                if h4SweptLevel
+                                    t1 := hOt
+                                    x1 := side < 0 ? hHi : hLo
+                                    [nextT2, nextX2] = fNext(t1, x1, side)
+                                    t2 := nextT2
+                                    x2 := nextX2
+                                    [nextT3, nextX3] = fNext(t2, x2, side)
+                                    t3 := nextT3
+                                    x3 := nextX3
+                                    touchT := na
+                                    lastBreakTime := hCt
+                                    sweptLevelRotation := true
+                                    break
+                                else if h4Breaks
                                     t3 := t2
                                     x3 := x2
                                     t2 := t1
@@ -697,6 +760,8 @@ if barstate.islast
                                     lastBreakTime := hCt
                                     break
 
+                        if sweptLevelRotation or not inWatch
+                            continue
                         if na(touchT)
                             if touches(bh, bl, x1, side)
                                 touchT := barT
@@ -775,6 +840,19 @@ if barstate.islast
                             touchT := barT
                             continue
 
+            if confirmed and not na(confirmTouchT) and not na(confirmBarT) and not na(confirmM1Price)
+                int confirmationClose = confirmBarT + 900000
+                bool boundaryInBar = time <= confirmationClose and time_close >= confirmationClose
+                bool boundaryInGap = not na(time[1]) and time[1] < confirmationClose and time >= confirmationClose
+                bool confirmationJustClosed = barstate.isrealtime and timeframe.in_seconds() <= 900 and (boundaryInBar or boundaryInGap) and timenow >= confirmationClose
+                bool weeklyOpenAllowsAlert = not na(trueWeek) and (side > 0 ? close < trueWeek : close > trueWeek)
+                if confirmationJustClosed and (na(lastAlertTouch) or confirmTouchT != lastAlertTouch or confirmBarT != lastAlertBar)
+                    lastAlertTouch := confirmTouchT
+                    lastAlertBar := confirmBarT
+                    if enableAlert and weeklyOpenAllowsAlert
+                        string dir = side < 0 ? "SELLING" : "BUYING"
+                        alert("CRT " + syminfo.ticker + " - " + dir + " - Blue Line / M1 Confirmed", alert.freq_all)
+
             color c1clr = confirmed ? clrLocked : clrLive
             if not na(t1) and not na(x1)
                 int e1 = h4End(t1) + 14400000
@@ -796,12 +874,6 @@ if barstate.islast
                 int m1End = confirmBarT + 2700000
                 lnM1 := line.new(confirmTouchT, confirmM1Price, m1End, confirmM1Price, xloc = xloc.bar_time, color = clrConfirm, width = 3, style = line.style_solid)
                 lbM1 := label.new(m1End, confirmM1Price, "M1", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.blue, 100), textcolor = color.blue, size = size.normal)
-                // ── ALERT — exactly ONCE per blue line, on bar close only ──
-                if enableAlert and barstate.isconfirmed and (na(lastAlertTouch) or confirmTouchT != lastAlertTouch or confirmBarT != lastAlertBar)
-                    lastAlertTouch := confirmTouchT
-                    lastAlertBar := confirmBarT
-                    string dir = side < 0 ? "SELLING" : "BUYING"
-                    alert("CRT " + syminfo.ticker + " - " + dir + " - Blue Line / M1 Confirmed", alert.freq_once_per_bar_close)
 
 if addClosedM15
     array.pop(m15O)
