@@ -1,7 +1,7 @@
 //@version=6
 // CRT Model One — Turtle Bias + London 1/2/3 + Sessions + M1 alert
-// VERSION v1.4 — watch hours now include the closing 15-min candle of each window: CST 3:00, 7:00, 11:00 (bump on every change)
-indicator("CRT Model One — Turtle Bias + Sessions", shorttitle = "CRT v1.4", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+// VERSION v1.5 — a 4H candle (containing the gold box or after) that closes on the near side of level 1 and is not yet tapped becomes level 1 (bump on every change)
+indicator("CRT Model One — Turtle Bias + Sessions", shorttitle = "CRT v1.5", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
 
 // ── CRT + BIAS INPUTS ──
 bool   useWeeklyBias = input.bool(true, "Use Turtle Bias / Ret for side", display = display.none)
@@ -782,6 +782,17 @@ if barstate.islast
                                 int trackedIndex = array.indexof(sweepH4Times, hOt)
                                 float priorLevel1 = trackedIndex >= 0 ? array.get(sweepH4Level1, trackedIndex) : na
                                 bool h4SweptLevel = trackedIndex >= 0 and not na(priorLevel1) and (side < 0 ? array.get(sweepH4High, trackedIndex) > priorLevel1 : array.get(sweepH4Low, trackedIndex) < priorLevel1)
+                                bool h4Closer = false
+                                if inWatch and (side < 0 ? hCl < x1 and hHi < x1 and hHi > goldExt : hCl > x1 and hLo > x1 and hLo < goldExt)
+                                    h4Closer := true
+                                    for k = 0 to nh4 - 1
+                                        if array.get(h4Ot, k) > hOt
+                                            float hiK = array.get(h4Hi, k)
+                                            float loK = array.get(h4Lo, k)
+                                            float clK = array.get(h4Cl, k)
+                                            if side < 0 ? (hiK >= hHi or clK >= hHi) : (loK <= hLo or clK <= hLo)
+                                                h4Closer := false
+                                                break
                                 if h4SweptLevel
                                     t1 := hOt
                                     x1 := side < 0 ? hHi : hLo
@@ -796,6 +807,16 @@ if barstate.islast
                                     sweptLevelRotation := true
                                     break
                                 else if h4Breaks
+                                    t3 := t2
+                                    x3 := x2
+                                    t2 := t1
+                                    x2 := x1
+                                    t1 := hOt
+                                    x1 := side < 0 ? hHi : hLo
+                                    touchT := na
+                                    lastBreakTime := hCt
+                                    break
+                                else if h4Closer
                                     t3 := t2
                                     x3 := x2
                                     t2 := t1

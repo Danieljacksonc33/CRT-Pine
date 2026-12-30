@@ -2,6 +2,10 @@
 
 All notable changes to this project are listed here. The version is also shown in the script header and in the chart name (`CRT vX.Y`).
 
+## v1.5
+
+- A 4H candle that contains the gold box, or comes after it, and closes on the near side of level 1 (below it on a bearish day, above it on a bullish day) becomes the new level 1 if its extreme has not been tapped. Old levels 1 and 2 shift to 2 and 3, and any waiting touch is cleared.
+
 ## v1.4
 
 - Watch windows now include the closing 15-minute candle of each window (Chicago time): London 1:00–3:15, London Break 4:00–7:15, New York 8:00–11:15. A tap at 3:00–3:15 now counts.
