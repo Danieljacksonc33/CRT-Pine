@@ -1,77 +1,69 @@
-# CRT Pine
+# CRT Pine — Model One
 
-**Quarter Theory · Alert · Time · Bias**
+**Turtle Bias · London 1/2/3 · Sessions · M1 Blue-Line Alert**
 
-TradingView Pine scripts for the CRT / Turtle system. Companion to:
+A TradingView Pine Script **v6** indicator for the CRT / Turtle system. It reads the higher-timeframe bias, marks the London gold candle and the H4 liquidity ladder (levels 1, 2, 3), confirms the entry on the M15/M1 touch, and draws take-profit levels on the opposite side.
+
+Current version: **v1.1** (see [CHANGELOG](CHANGELOG.md)).
+
+> The indicator displays signals and drawings only. It does not place orders and has no risk, stop or news controls.
+
+## Related repositories
 
 | Repo | Role |
 |------|------|
 | [CRTBias_TradeManager](https://github.com/Danieljacksonc33/CRTBias_TradeManager) | MT5 test / build EA |
 | [Turtle-EA](https://github.com/Danieljacksonc33/Turtle-EA) | MT5 production EA (Turtle) |
 
-Pipeline: local Sandbox (try) → CRT EA (test) → Turtle (ship). This repo holds **chart-side Pine**, not the EA.
+## What it does
 
----
+1. **Turtle Bias.** Replays closed Weekly (default), Monthly or Daily candles with the same rules as CRT Trade Manager 3.08. It shows a panel with **Bias** and **Ret Bias**. The trade side comes from the current Bias; if that is Waiting, from Ret; Waiting means neutral. A manual side can be used instead.
+2. **Gold box.** Draws the **0:45 Chicago (CST/CDT)** M15 candle as the London reference.
+3. **Levels 1 / 2 / 3.** Picks three H4 levels after the gold box, in the direction of the side. A level is skipped if a later H4 candle already took it before the gold box.
+4. **Touch and confirmation.** Watches the NY-clock hours 2, 3, 5, 6, 7, 9, 10 and 11. A tap on a level followed by a confirming M15 close inside draws the **blue M1 line** and turns level 1 red.
+5. **Rotation.** If level 2 is tapped and fails, the ladder rotates (2 becomes 1, 3 becomes 2) and a new level 3 is chosen. An H4 close beyond level 1 also rotates the ladder; it never confirms by itself.
+6. **Take profits.** TP1 / TP2 / TP3 sit on the opposite side of levels 1 / 2 / 3. They run for 24 hours from the gold box. When TP1 is mitigated, TP2 becomes TP1, TP3 becomes TP2, and a new TP3 is picked.
+7. **Weekly-open filter.** Buys are allowed only below the selected True Open, sells only above it.
+8. **Other drawings.** C1 box and 50% line, session shades with names, open/close lines, tick range and average, and True Open lines (daily, weekly, monthly).
+9. **Alert.** One `alert()` call fires on the M1 blue-line confirmation:
+   `CRT <TICKER> - BUYING|SELLING - Blue Line / M1 Confirmed`
 
-## Scripts in this repo
+## Install
 
-| File | What it does |
-|------|----------------|
-| [`CRT_ModelOne_London_123_WFlip.pine`](CRT_ModelOne_London_123_WFlip.pine) | **v6** · London **0:45 Chicago** gold M15 + H4 **1 / 2 / 3** + **M1** blue-line alert; daily, weekly, or monthly Bias / Ret; True Open lines; session overlays. Legend shorttitle: `CRT`. |
-| [`CRT_Trading_Sessions.pine`](CRT_Trading_Sessions.pine) | **v6** · Standalone **Trading sessions** (London / Break / NY CST shades, O/C, range, avg). |
+1. Open TradingView and the Pine Editor.
+2. Paste the contents of [`CRT_ModelOne_TurtleBias_Sessions.pine`](CRT_ModelOne_TurtleBias_Sessions.pine).
+3. Click **Add to chart**. Check that the chart name reads `CRT v1.1`.
+4. Use a time-based chart at or below the bias timeframe. A **1-minute chart** gives the intended confirmation timing.
+5. Create the alert with the condition **Any alert() function call**. Delete old alerts first, because an existing alert keeps the script snapshot it was created with.
 
-**How to use:** TradingView → Pine Editor → paste file → Add to chart. Use a **1-minute time-based chart** for the intended confirmation-close timing. Delete any old alert and create a new **Any alert() function call** alert; existing alerts retain the previous script snapshot. The alert is designed for the first available update after the M15 confirmation closes, but feed and notification delays can occur. TradingView compilation and live timing have not been independently verified.
+## Inputs
 
----
+| Group | Setting | Default |
+|-------|---------|---------|
+| Bias | Use Turtle Bias / Ret for side | On |
+| Bias | Turtle Bias timeframe | Weekly |
+| Bias | Manual side (if bias is off) | Bearish |
+| Model One | Gold box, fail/rotate, H4 lookback | On, On, 64 |
+| Model One | Show TP1 / TP2 / TP3 | On |
+| Model One | Alert on Blue Line (M1) | On |
+| Sessions | London `0100-0300`, Break `0400-0700`, NY `0800-1100` (Chicago time) | On |
+| True Opens | Daily / Weekly / Monthly, UTC-5 fixed | On |
 
-## Done (in this Pine)
+## Limitations
 
-### Bias
-- [x] Daily, weekly (default), or monthly Bias / Ret replay, including live midpoint and restoration rules
-- [x] Panel: Bias / Ret for the selected timeframe; optional C1 and midpoint drawings
-- [x] Side for Model One from current Bias, otherwise Ret; Waiting is neutral (or use manual side)
+- TradingView uses its own chart feed and 15-minute True Open data. These can differ from MT5 broker candles and quotes. Bias behavior follows CRT Trade Manager 3.08 but exact cross-platform parity is not guaranteed.
+- The alert fires on the first update after the M15 confirmation closes. Feed and notification delays can occur.
+- The ladder and alert are recalculated on the last bar, using up to 96 M15 candles from the gold candle.
+- Compilation in TradingView and live alert timing have not been independently verified for this release.
 
-### Drawn liquidity / Model One
-- [x] Gold candle **0:45 CST/CDT**
-- [x] H4 ladder **1 / 2 / 3** (`f1` / `fNext`)
-- [x] Fail/rotate, H4 break-while-waiting, engulf + H4 override
-- [x] An H4 sweep of level 1 before confirmation promotes that candle's extreme to level 1 after the H4 closes
-- [x] Confirm → level **1** red + blue **M1**
-- [x] Watch windows for rotate/confirm (NY clock hours)
+## Roadmap
 
-### Time / Sessions
-- [x] Chicago gold time + NY watch filter for Model One
-- [x] Session shades: London `0100-0300`, Break `0400-0700`, NY `0800-1100` **CST**
-- [x] Session names, open/close lines, tick range, average (master toggle)
-- [x] CRT inputs hidden from legend (`display.none`); **Show Sessions** + **Alert on Blue Line (M1)** in legend
-- [x] Optional daily, weekly and monthly True Open overlays, each with a switch and a master switch. Default fixed UTC-5: daily 00:00, weekly Monday 18:00, monthly second Monday 00:00.
-
-### Alert / Quarter Theory / trade logic
-- [x] Pine **alert on Blue Line / M1** confirm (`CRT TICKER - BUYING|SELLING - Blue Line / M1 Confirmed`), only for buys below or sells above the weekly True Open. Equality or missing weekly data blocks the alert, not the blue line.
-- [ ] Pine alerts for Bias / Ret change and level tap
-- [x] **Quarter Theory** daily, weekly and monthly True Open overlays (weekly open also filters blue-line alerts)
-- [ ] True Open entry filters
-- [ ] Full CRT **Entry 1** (sweep → close inside → key zone) as Pine
-- [ ] **Entry 2** (tap 1/2/3 + quarterly + TP = weekly DOL) — marks only so far
-- [ ] SMT, spread, risk, news — EA-side (CRT / Turtle)
-
----
-
-## Remains (product checklist)
-
-1. **Entry 2** — take on tap 1/2/3 in session, correct side of quarterly open; TP = weekly DOL  
-2. **True open / Quarter Theory** — use True Open overlays as entry filters  
-3. **Session hard take gate** on EA (Pine shades exist; EA takes not gated yet)  
-4. **More alerts** — Bias / Ret / level tap / news-style (M1 blue-line alert shipped)  
-5. **SMT**, spread, risk — EA  
-6. Port proven CRT modules → **Turtle**  
-
-Update this README when a Pine piece ships.
-
-The indicator displays a signal and does not place orders or implement EA risk, stop, target, or news controls. TradingView uses its chart feed and 15-minute True Open data, which can differ from MT5 broker candles and bid/ask quotes. The indicator's Bias/live behavior is intended to follow CRT Bias Trade Manager 3.08 but exact cross-platform parity is not guaranteed.
-
----
+- [ ] Alerts for Bias / Ret change and level taps
+- [ ] True Open as an entry filter
+- [ ] Full CRT Entry 1 (sweep, close inside, key zone)
+- [ ] Entry 2 (tap 1/2/3 with quarterly open, TP = weekly DOL)
+- [ ] SMT, spread, risk and news handling (EA side)
 
 ## License
 
-MIT — same family as CRTBias_TradeManager / Turtle-EA unless noted otherwise.
+[MIT](LICENSE)

@@ -1,6 +1,7 @@
 //@version=6
 // CRT Model One — Turtle Bias + London 1/2/3 + Sessions + M1 alert
-indicator("CRT Model One — Turtle Bias + Sessions", shorttitle = "CRT", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+// VERSION v1.1 — 24h mitigating TPs, version tag added (bump on every change)
+indicator("CRT Model One — Turtle Bias + Sessions", shorttitle = "CRT v1.1", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
 
 // ── CRT + BIAS INPUTS ──
 bool   useWeeklyBias = input.bool(true, "Use Turtle Bias / Ret for side", display = display.none)
@@ -12,6 +13,8 @@ color  clrGoldBox = input.color(color.new(color.orange, 70), "Gold box fill", di
 color  clrLive    = input.color(color.lime, "Levels 2/3 + live 1", display = display.none)
 color  clrLocked  = input.color(color.red, "Level 1 when confirmed", display = display.none)
 color  clrConfirm = input.color(color.blue, "M1 horizontal line", display = display.none)
+bool   showTP     = input.bool(true, "Show TP1 / TP2 / TP3 (opposite side of 1/2/3)", display = display.none)
+color  clrTP      = input.color(color.aqua, "TP1 / TP2 / TP3 lines", display = display.none)
 string biasTfChoice = input.string("Weekly", "Turtle Bias timeframe", options = ["Weekly", "Monthly", "Daily"])
 bool   showPanel  = input.bool(true, "Show Turtle Bias panel")
 bool   enableAlert = input.bool(true, "Alert on Blue Line (M1)")
@@ -409,6 +412,9 @@ trueOpenValues(string tz) =>
 
 // Only bar opens and timestamps are requested, so no future high/low/close leaks.
 [trueDay, trueDayBar, trueWeek, trueWeekBar, trueMonth, trueMonthBar] = request.security(syminfo.tickerid, "15", trueOpenValues(trueOpenTz), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+
+float biasOpen = biasTfChoice == "Monthly" ? trueMonth : biasTfChoice == "Daily" ? trueDay : trueWeek
+bool openAllows = not na(biasOpen) and (side > 0 ? close < biasOpen : side < 0 ? close > biasOpen : false)
 var line trueDayLine = na
 var line trueWeekLine = na
 var line trueMonthLine = na
@@ -527,21 +533,23 @@ f1(int goldOpen, float goldExt, int sd) =>
             int ot = array.get(h4Ot, i)
             int ct = array.get(h4Ct, i)
             if ct <= goldOpen
-                if sd > 0
-                    float lo = array.get(h4Lo, i)
-                    if lo > 0 and lo <= goldExt
-                        outT := ot
-                        outX := lo
-                        break
-                else
-                    float hi = array.get(h4Hi, i)
-                    if hi > 0 and hi >= goldExt
-                        outT := ot
-                        outX := hi
-                        break
+                float ext = sd > 0 ? array.get(h4Lo, i) : array.get(h4Hi, i)
+                bool taken = false
+                if i < n - 1
+                    for j = i + 1 to n - 1
+                        if array.get(h4Ct, j) <= goldOpen
+                            float lj = sd > 0 ? array.get(h4Lo, j) : array.get(h4Hi, j)
+                            float cj = array.get(h4Cl, j)
+                            if (sd > 0 ? (lj <= ext or cj <= ext) : (lj >= ext or cj >= ext))
+                                taken := true
+                                break
+                if not taken and ext > 0 and (sd > 0 ? ext < goldExt : ext > goldExt)
+                    outT := ot
+                    outX := ext
+                    break
     [outT, outX]
 
-fNext(int prevOt, float prevExt, int sd) =>
+fNext(int prevOt, float prevExt, int sd, int limitT) =>
     int   outT = na
     float outX = na
     int n = array.size(h4Ot)
@@ -550,18 +558,20 @@ fNext(int prevOt, float prevExt, int sd) =>
             int ot = array.get(h4Ot, i)
             int ct = array.get(h4Ct, i)
             if ot < prevOt and ct <= prevOt
-                if sd > 0
-                    float lo = array.get(h4Lo, i)
-                    if lo < prevExt
-                        outT := ot
-                        outX := lo
-                        break
-                else
-                    float hi = array.get(h4Hi, i)
-                    if hi > prevExt
-                        outT := ot
-                        outX := hi
-                        break
+                float ext = sd > 0 ? array.get(h4Lo, i) : array.get(h4Hi, i)
+                bool taken = false
+                if i < n - 1
+                    for j = i + 1 to n - 1
+                        if array.get(h4Ct, j) <= limitT
+                            float lj = sd > 0 ? array.get(h4Lo, j) : array.get(h4Hi, j)
+                            float cj = array.get(h4Cl, j)
+                            if (sd > 0 ? (lj <= ext or cj <= ext) : (lj >= ext or cj >= ext))
+                                taken := true
+                                break
+                if not taken and (sd > 0 ? ext < prevExt : ext > prevExt)
+                    outT := ot
+                    outX := ext
+                    break
     [outT, outX]
 
 h4End(int ot) =>
@@ -586,16 +596,24 @@ var line  ln3 = na
 var label lb1 = na
 var label lb2 = na
 var label lb3 = na
+var line  lnTP1 = na
+var line  lnTP2 = na
+var line  lnTP3 = na
+var label lbTP1 = na
+var label lbTP2 = na
+var label lbTP3 = na
 var box   gBox = na
 var label gLbl = na
 var line  lnM1 = na
 var label lbM1 = na
 var bool  confirmed = false
+bool showDebug = input.bool(true, "Debug table (why M1 did/didn't fire)", display = display.none)
+var string dbgInfo = ""
 varip int lastAlertTouch = na
 varip int lastAlertBar = na
 
 // Include newly closed higher-timeframe candles on the closing chart update.
-bool atM15Close = barstate.islast and barstate.isconfirmed and timeframe.in_seconds() <= 900 and time_close == time_close("15")
+bool atM15Close = barstate.islast and (barstate.isconfirmed or not barstate.isrealtime) and timeframe.in_seconds() <= 900 and time_close == time_close("15")
 bool addClosedM15 = not chartIsM1 and atM15Close and not na(m15_t) and not na(m15_o) and not na(m15_h) and not na(m15_l) and not na(m15_c) and (array.size(m15T) == 0 or array.get(m15T, array.size(m15T) - 1) != m15_t)
 bool atH4Close = atM15Close and time_close == time_close("240")
 bool addClosedH4 = atH4Close and not na(h4_t) and not na(h4_tc) and not na(h4_h) and not na(h4_l) and not na(h4_c) and (array.size(h4Ot) == 0 or array.get(h4Ot, array.size(h4Ot) - 1) != h4_t)
@@ -619,6 +637,12 @@ if barstate.islast
     label.delete(lb1)
     label.delete(lb2)
     label.delete(lb3)
+    line.delete(lnTP1)
+    line.delete(lnTP2)
+    line.delete(lnTP3)
+    label.delete(lbTP1)
+    label.delete(lbTP2)
+    label.delete(lbTP3)
     box.delete(gBox)
     label.delete(gLbl)
     line.delete(lnM1)
@@ -629,11 +653,19 @@ if barstate.islast
     lb1 := na
     lb2 := na
     lb3 := na
+    lnTP1 := na
+    lnTP2 := na
+    lnTP3 := na
+    lbTP1 := na
+    lbTP2 := na
+    lbTP3 := na
     gBox := na
     gLbl := na
     lnM1 := na
     lbM1 := na
     confirmed := false
+    int dbgN = array.size(m15T)
+    dbgInfo := "tf=" + timeframe.period + " side=" + str.tostring(side) + " m15 stored=" + str.tostring(dbgN) + (dbgN > 0 ? " last=" + str.format_time(array.get(m15T, dbgN - 1), "HH:mm", TZ_CHI) + " CT" : "") + " realtime=" + str.tostring(barstate.isrealtime) + " addedLast=" + str.tostring(addClosedM15)
 
     if side != 0
         int   gT = na
@@ -672,10 +704,10 @@ if barstate.islast
             [a1, b1] = f1(gT, goldExt, side)
             t1 := a1
             x1 := b1
-            [a2, b2] = fNext(t1, x1, side)
+            [a2, b2] = fNext(t1, x1, side, gT)
             t2 := a2
             x2 := b2
-            [a3, b3] = fNext(t2, x2, side)
+            [a3, b3] = fNext(t2, x2, side, gT)
             t3 := a3
             x3 := b3
 
@@ -685,7 +717,6 @@ if barstate.islast
 
             if doRotate and not na(t1) and not na(x1)
                 int touchT = na
-                bool frozen = false
                 int lastBreakTime = gT
                 array<int> sweepH4Times = array.new_int()
                 array<float> sweepH4Level1 = array.new_float()
@@ -693,8 +724,6 @@ if barstate.islast
                 array<float> sweepH4Low = array.new_float()
                 if nm > 0
                     for i = 0 to nm - 1
-                        if confirmed or frozen
-                            break
                         int barT = array.get(m15T, i)
                         if barT < gT
                             continue
@@ -720,6 +749,23 @@ if barstate.islast
                                         array.set(sweepH4Low, trackedIndex, math.min(array.get(sweepH4Low, trackedIndex), bl))
                                     break
                         bool inWatch = isWatch(barT)
+                        if confirmed
+                            if inWatch and not na(x2) and (side < 0 ? x2 > x1 : x2 < x1) and touches(bh, bl, x2, side)
+                                confirmed := false
+                                confirmTouchT := na
+                                confirmM1Price := na
+                                confirmBarT := na
+                                while not na(x2) and (side < 0 ? x2 > x1 : x2 < x1) and touches(bh, bl, x2, side)
+                                    t1 := t2
+                                    x1 := x2
+                                    [f2a, g2a] = fNext(t1, x1, side, gT)
+                                    t2 := f2a
+                                    x2 := g2a
+                                    [f3a, g3a] = fNext(t2, x2, side, gT)
+                                    t3 := f3a
+                                    x3 := g3a
+                                touchT := barT
+                            continue
                         bool sweptLevelRotation = false
                         if nh4 > 0
                             for h = 0 to nh4 - 1
@@ -739,10 +785,10 @@ if barstate.islast
                                 if h4SweptLevel
                                     t1 := hOt
                                     x1 := side < 0 ? hHi : hLo
-                                    [nextT2, nextX2] = fNext(t1, x1, side)
+                                    [nextT2, nextX2] = fNext(t1, x1, side, gT)
                                     t2 := nextT2
                                     x2 := nextX2
-                                    [nextT3, nextX3] = fNext(t2, x2, side)
+                                    [nextT3, nextX3] = fNext(t2, x2, side, gT)
                                     t3 := nextT3
                                     x3 := nextX3
                                     touchT := na
@@ -767,6 +813,19 @@ if barstate.islast
                                 touchT := barT
                             continue
                         if barT <= touchT
+                            continue
+
+                        if inWatch and not na(x2) and (side < 0 ? x2 > x1 : x2 < x1) and touches(bh, bl, x2, side)
+                            while not na(x2) and (side < 0 ? x2 > x1 : x2 < x1) and touches(bh, bl, x2, side)
+                                t1 := t2
+                                x1 := x2
+                                [u2b, v2b] = fNext(t1, x1, side, gT)
+                                t2 := u2b
+                                x2 := v2b
+                                [u3b, v3b] = fNext(t2, x2, side, gT)
+                                t3 := u3b
+                                x3 := v3b
+                            touchT := barT
                             continue
 
                         float tH = na
@@ -809,37 +868,15 @@ if barstate.islast
                             confirmTouchT := touchT
                             confirmM1Price := side < 0 ? tL : tH
                             confirmBarT := barT
-                            [u2, v2] = fNext(t1, x1, side)
+                            [u2, v2] = fNext(t1, x1, side, gT)
                             t2 := u2
                             x2 := v2
-                            [u3, v3] = fNext(t2, x2, side)
+                            [u3, v3] = fNext(t2, x2, side, gT)
                             t3 := u3
                             x3 := v3
-                            break
-
-                        if not na(x2) and touches(bh, bl, x2, side)
-                            if na(t2) or na(x2)
-                                t1 := na
-                                x1 := na
-                                t2 := na
-                                x2 := na
-                                t3 := na
-                                x3 := na
-                                frozen := true
-                                break
-                            t1 := t2
-                            x1 := x2
-                            t2 := t3
-                            x2 := x3
-                            [u2b, v2b] = fNext(t1, x1, side)
-                            t2 := u2b
-                            x2 := v2b
-                            [u3b, v3b] = fNext(t2, x2, side)
-                            t3 := u3b
-                            x3 := v3b
-                            touchT := barT
                             continue
 
+            dbgInfo += "\nconfirmed=" + str.tostring(confirmed) + " weekOpen=" + str.tostring(trueWeek) + (not na(confirmBarT) ? " confBar=" + str.format_time(confirmBarT, "HH:mm", TZ_CHI) + " CT" : "") + "\nL1=" + str.tostring(x1) + " L2=" + str.tostring(x2)
             if confirmed and not na(confirmTouchT) and not na(confirmBarT) and not na(confirmM1Price)
                 int confirmationClose = confirmBarT + 900000
                 bool boundaryInBar = time <= confirmationClose and time_close >= confirmationClose
@@ -870,10 +907,58 @@ if barstate.islast
                 lb3 := label.new(t3, x3, "3", xloc = xloc.bar_time, style = label.style_label_left,
                      color = color.new(clrLive, 100), textcolor = clrLive, size = size.normal)
 
+            if showTP
+                int tpSide = -side
+                float tpGoldExt = tpSide > 0 ? gL : gH
+                [q1, r1] = f1(gT, tpGoldExt, tpSide)
+                int   tp1T = q1
+                float tp1X = r1
+                [q2, r2] = fNext(tp1T, tp1X, tpSide, gT)
+                int   tp2T = q2
+                float tp2X = r2
+                [q3, r3] = fNext(tp2T, tp2X, tpSide, gT)
+                int   tp3T = q3
+                float tp3X = r3
+                if nm > 0
+                    for i = 0 to nm - 1
+                        int tpBarT = array.get(m15T, i)
+                        if tpBarT < gT or tpBarT >= gT + 86400000
+                            continue
+                        float tpBh = array.get(m15H, i)
+                        float tpBl = array.get(m15L, i)
+                        while not na(tp1X) and (tpSide > 0 ? tpBl <= tp1X : tpBh >= tp1X)
+                            tp1T := tp2T
+                            tp1X := tp2X
+                            tp2T := tp3T
+                            tp2X := tp3X
+                            [q3n, r3n] = fNext(tp2T, tp2X, tpSide, gT)
+                            tp3T := q3n
+                            tp3X := r3n
+                int eTPAll = gT + 86400000
+                if not na(tp1T) and not na(tp1X)
+                    int eTP1 = eTPAll
+                    lnTP1 := line.new(tp1T, tp1X, eTP1, tp1X, xloc = xloc.bar_time, color = clrTP, width = 2)
+                    lbTP1 := label.new(tp1T, tp1X, "TP1", xloc = xloc.bar_time, style = label.style_label_left,
+                         color = color.new(clrTP, 100), textcolor = clrTP, size = size.normal)
+                if not na(tp2T) and not na(tp2X)
+                    int eTP2 = eTPAll
+                    lnTP2 := line.new(tp2T, tp2X, eTP2, tp2X, xloc = xloc.bar_time, color = clrTP, width = 2)
+                    lbTP2 := label.new(tp2T, tp2X, "TP2", xloc = xloc.bar_time, style = label.style_label_left,
+                         color = color.new(clrTP, 100), textcolor = clrTP, size = size.normal)
+                if not na(tp3T) and not na(tp3X)
+                    int eTP3 = eTPAll
+                    lnTP3 := line.new(tp3T, tp3X, eTP3, tp3X, xloc = xloc.bar_time, color = clrTP, width = 2)
+                    lbTP3 := label.new(tp3T, tp3X, "TP3", xloc = xloc.bar_time, style = label.style_label_left,
+                         color = color.new(clrTP, 100), textcolor = clrTP, size = size.normal)
+
             if confirmed and not na(confirmTouchT) and not na(confirmBarT) and not na(confirmM1Price)
                 int m1End = confirmBarT + 2700000
                 lnM1 := line.new(confirmTouchT, confirmM1Price, m1End, confirmM1Price, xloc = xloc.bar_time, color = clrConfirm, width = 3, style = line.style_solid)
                 lbM1 := label.new(m1End, confirmM1Price, "M1", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.blue, 100), textcolor = color.blue, size = size.normal)
+
+if showDebug and barstate.islast
+    var table dbg = table.new(position.bottom_left, 1, 1, bgcolor = color.new(#101418, 15))
+    table.cell(dbg, 0, 0, dbgInfo, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
 
 if addClosedM15
     array.pop(m15O)
@@ -922,11 +1007,11 @@ method createSessionDisplay(SessionInfo this) =>
     boxColor = this.color
     opaqueColor = color.new(boxColor, 0)
     dis = SessionDisplay.new(
-      sessionBox = box.new(bar_index, high, bar_index, low, bgcolor = boxColor, border_color = na),
+      sessionBox = box.new(time, high, time_close, low, xloc = xloc.bar_time, bgcolor = boxColor, border_color = na),
       sessionLabel = label.new(bar_index, low, "", style = label.style_label_upper_left, textalign = text.align_left, textcolor = opaqueColor, color = color(na)),
-      openLine   = showSessionOC ? line.new(bar_index, open, bar_index, open, color = opaqueColor, style = line.style_dashed, width = 1) : na,
-      closeLine  = showSessionOC ? line.new(bar_index, close, bar_index, close, color = opaqueColor, style = line.style_dashed, width = 1) : na,
-      avgLine    = showSessionAverage ? line.new(bar_index, close, bar_index, close, style = line.style_dotted, width = 2, color = opaqueColor) : na,
+      openLine   = showSessionOC ? line.new(time, open, time_close, open, xloc = xloc.bar_time, color = opaqueColor, style = line.style_dashed, width = 1) : na,
+      closeLine  = showSessionOC ? line.new(time, close, time_close, close, xloc = xloc.bar_time, color = opaqueColor, style = line.style_dashed, width = 1) : na,
+      avgLine    = showSessionAverage ? line.new(time, close, time_close, close, xloc = xloc.bar_time, style = line.style_dotted, width = 2, color = opaqueColor) : na,
       sumClose   = close,
       numOfBars  = 1
       )
@@ -944,15 +1029,15 @@ method updateSessionDisplay(SessionInfo this) =>
     sessionDisp.numOfBars += 1
     sessionBox.set_top(math.max(sessionBox.get_top(), high))
     sessionBox.set_bottom(math.min(sessionBox.get_bottom(), low))
-    sessionBox.set_right(bar_index)
+    sessionBox.set_right(time_close)
     sessionDisp.setName(this.name)
     if showSessionOC
-        openLine.set_x2(bar_index)
-        closeLine.set_x2(bar_index)
+        openLine.set_x2(time_close)
+        closeLine.set_x2(time_close)
         closeLine.set_y1(close)
         closeLine.set_y2(close)
     if showSessionAverage
-        avgLine.set_x2(bar_index)
+        avgLine.set_x2(time_close)
         avgLine.set_y1(sessionDisp.sumClose / sessionDisp.numOfBars)
         avgLine.set_y2(sessionDisp.sumClose / sessionDisp.numOfBars)
     sessionDisp
