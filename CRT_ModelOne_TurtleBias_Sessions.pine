@@ -1,7 +1,7 @@
 //@version=6
 // CRT Model One — Turtle Bias + London 1/2/3 + Sessions + M1 alert
-// VERSION v1.1 — 24h mitigating TPs, version tag added (bump on every change)
-indicator("CRT Model One — Turtle Bias + Sessions", shorttitle = "CRT v1.1", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+// VERSION v1.4 — watch hours now include the closing 15-min candle of each window: CST 3:00, 7:00, 11:00 (bump on every change)
+indicator("CRT Model One — Turtle Bias + Sessions", shorttitle = "CRT v1.4", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
 
 // ── CRT + BIAS INPUTS ──
 bool   useWeeklyBias = input.bool(true, "Use Turtle Bias / Ret for side", display = display.none)
@@ -522,7 +522,7 @@ isGoldM15(int t) =>
     not na(t) and hour(t, TZ_CHI) == 0 and minute(t, TZ_CHI) == 45
 
 isWatch(int t) =>
-    not na(t) and (hour(t, TZ_NY) == 2 or hour(t, TZ_NY) == 3 or hour(t, TZ_NY) == 5 or hour(t, TZ_NY) == 6 or hour(t, TZ_NY) == 7 or hour(t, TZ_NY) == 9 or hour(t, TZ_NY) == 10 or hour(t, TZ_NY) == 11)
+    not na(t) and (hour(t, TZ_NY) == 2 or hour(t, TZ_NY) == 3 or hour(t, TZ_NY) == 5 or hour(t, TZ_NY) == 6 or hour(t, TZ_NY) == 7 or hour(t, TZ_NY) == 9 or hour(t, TZ_NY) == 10 or hour(t, TZ_NY) == 11 or ((hour(t, TZ_NY) == 4 or hour(t, TZ_NY) == 8 or hour(t, TZ_NY) == 12) and minute(t, TZ_NY) < 15))
 
 f1(int goldOpen, float goldExt, int sd) =>
     int   outT = na
@@ -806,11 +806,20 @@ if barstate.islast
                                     lastBreakTime := hCt
                                     break
 
-                        if sweptLevelRotation or not inWatch
+                        if sweptLevelRotation
                             continue
                         if na(touchT)
-                            if touches(bh, bl, x1, side)
+                            if inWatch and touches(bh, bl, x1, side)
                                 touchT := barT
+                                while not na(x2) and (side < 0 ? x2 > x1 : x2 < x1) and touches(bh, bl, x2, side)
+                                    t1 := t2
+                                    x1 := x2
+                                    [u2c, v2c] = fNext(t1, x1, side, gT)
+                                    t2 := u2c
+                                    x2 := v2c
+                                    [u3c, v3c] = fNext(t2, x2, side, gT)
+                                    t3 := u3c
+                                    x3 := v3c
                             continue
                         if barT <= touchT
                             continue

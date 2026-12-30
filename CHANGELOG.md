@@ -2,6 +2,19 @@
 
 All notable changes to this project are listed here. The version is also shown in the script header and in the chart name (`CRT vX.Y`).
 
+## v1.4
+
+- Watch windows now include the closing 15-minute candle of each window (Chicago time): London 1:00–3:15, London Break 4:00–7:15, New York 8:00–11:15. A tap at 3:00–3:15 now counts.
+
+## v1.3
+
+- The confirming candle can close at any time; it is no longer limited to the watch windows.
+- The touch candle, and taps that shift the ladder, still need a watch window.
+
+## v1.2
+
+- If the first touch candle taps level 1 together with level 2 or 3, the deepest tapped level becomes level 1 and that candle is the touch candle.
+
 ## v1.1
 
 - Take profits TP1 / TP2 / TP3 on the opposite side of levels 1 / 2 / 3, with `Show TP` and color inputs.
