@@ -4,7 +4,7 @@
 
 A TradingView Pine Script **v6** indicator for the CRT / Turtle system. It reads the higher-timeframe bias, marks the London gold candle and the H4 liquidity ladder (levels 1, 2, 3), confirms the entry on the M15/M1 touch, and draws take-profit levels on the opposite side.
 
-Current version: **v1.5** (see [CHANGELOG](CHANGELOG.md)).
+Current version: **v2.4** (see [CHANGELOG](CHANGELOG.md)).
 
 > The indicator displays signals and drawings only. It does not place orders and has no risk, stop or news controls.
 
@@ -33,7 +33,7 @@ Current version: **v1.5** (see [CHANGELOG](CHANGELOG.md)).
 
 1. Open TradingView and the Pine Editor.
 2. Paste the contents of [`CRT_ModelOne_TurtleBias_Sessions.pine`](CRT_ModelOne_TurtleBias_Sessions.pine).
-3. Click **Add to chart**. Check that the chart name reads `CRT v1.5`.
+3. Click **Add to chart**. Check that the chart name reads `CRT v2.4`.
 4. Use a time-based chart at or below the bias timeframe. A **1-minute chart** gives the intended confirmation timing.
 5. Create the alert with the condition **Any alert() function call**. Delete old alerts first, because an existing alert keeps the script snapshot it was created with.
 

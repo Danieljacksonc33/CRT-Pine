@@ -2,6 +2,33 @@
 
 All notable changes to this project are listed here. The version is also shown in the script header and in the chart name (`CRT vX.Y`).
 
+## v2.4
+
+- Fixed the confirmation disappearing when the 4H candle containing it closed. A 4H rule now only considers 4H candles that had already closed at that bar, so a later candle no longer vetoes an earlier rule and the setup rebuilds the same way before and after the 4H close.
+
+## v2.3
+
+- The debug table gains a `log:` line that records what formed or cleared a confirmation (`CONF`, `TAP`, `H4 swept/break/closer`). No logic change.
+
+## v2.2
+
+- After a confirmation, the confirmed level is drawn as a separate red line labelled `R` and stays in place. A fresh level 1/2/3 ladder sits above it.
+- Level 1 of the new ladder is the extreme of the confirming 4H candle when it is nearer than the next 4H level.
+
+## v2.1
+
+- Once confirmed, the confirmation is removed only when price taps level 1 or level 2, at any time of day. A tap of level 2 makes it the new level 1; a tap of level 1 keeps it and starts a new search for confirmation.
+
+## v2.0
+
+- A confirmation lost for any reason other than a tap is restored.
+- The extreme of the confirming 4H candle is inserted as the nearest level above level 1.
+
+## v1.9 – v1.6
+
+- A 4H close beyond level 1, or a 4H sweep, no longer cancels or rotates an existing confirmation, including when the confirming 15-minute candle is the last one of its 4H candle.
+- Removed the rule that cancelled the confirmation and rotated the ladder when the confirming candle's 4H close was beyond level 1.
+
 ## v1.5
 
 - A 4H candle that contains the gold box, or comes after it, and closes on the near side of level 1 (below it on a bearish day, above it on a bullish day) becomes the new level 1 if its extreme has not been tapped. Old levels 1 and 2 shift to 2 and 3, and any waiting touch is cleared.

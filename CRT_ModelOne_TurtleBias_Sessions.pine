@@ -1,7 +1,7 @@
 //@version=6
 // CRT Model One — Turtle Bias + London 1/2/3 + Sessions + M1 alert
-// VERSION v1.5 — a 4H candle (containing the gold box or after) that closes on the near side of level 1 and is not yet tapped becomes level 1 (bump on every change)
-indicator("CRT Model One — Turtle Bias + Sessions", shorttitle = "CRT v1.5", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
+// VERSION v2.4 — fix: a 4H candle that closes later no longer vetoes an earlier 4H closer rule (hindsight), so the confirmation survives the 4H close (bump on every change)
+indicator("CRT Model One — Turtle Bias + Sessions", shorttitle = "CRT v2.4", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 500, max_bars_back = 500)
 
 // ── CRT + BIAS INPUTS ──
 bool   useWeeklyBias = input.bool(true, "Use Turtle Bias / Ret for side", display = display.none)
@@ -591,6 +591,8 @@ engulfs(float o, float c, float h, float l, float tH, float tL, int sd) =>
     not na(tH) and not na(tL) and (sd < 0 ? c < tL : c > tH)
 
 var line  ln1 = na
+var line  lnR = na
+var label lbR = na
 var line  ln2 = na
 var line  ln3 = na
 var label lb1 = na
@@ -632,6 +634,10 @@ if addClosedH4
 
 if barstate.islast
     line.delete(ln1)
+    line.delete(lnR)
+    label.delete(lbR)
+    lnR := na
+    lbR := na
     line.delete(ln2)
     line.delete(ln3)
     label.delete(lb1)
@@ -714,10 +720,25 @@ if barstate.islast
             int   confirmTouchT = na
             float confirmM1Price = na
             int   confirmBarT = na
-
+            int   redT = na
+            float redX = na
+            string dbgWhy = ""
             if doRotate and not na(t1) and not na(x1)
                 int touchT = na
                 int lastBreakTime = gT
+                bool snOk = false
+                int snT1 = na
+                float snX1 = na
+                int snT2 = na
+                float snX2 = na
+                int snT3 = na
+                float snX3 = na
+                int snTouch = na
+                int snConfT = na
+                float snConfM = na
+                int snConfB = na
+                int snRedT = na
+                float snRedX = na
                 array<int> sweepH4Times = array.new_int()
                 array<float> sweepH4Level1 = array.new_float()
                 array<float> sweepH4High = array.new_float()
@@ -750,11 +771,18 @@ if barstate.islast
                                     break
                         bool inWatch = isWatch(barT)
                         if confirmed
-                            if inWatch and not na(x2) and (side < 0 ? x2 > x1 : x2 < x1) and touches(bh, bl, x2, side)
+                            bool x2Valid = not na(x2) and (side < 0 ? x2 > x1 : x2 < x1)
+                            bool tapL1 = touches(bh, bl, x1, side)
+                            bool tapL2 = x2Valid and touches(bh, bl, x2, side)
+                            if tapL1 or tapL2
+                                dbgWhy += " | TAP " + (tapL1 ? "L1" : "L2") + " @" + str.format_time(barT, "HH:mm", TZ_CHI) + " hi=" + str.tostring(bh) + " x1=" + str.tostring(x1) + " x2=" + str.tostring(x2)
+                                snOk := false
                                 confirmed := false
                                 confirmTouchT := na
                                 confirmM1Price := na
                                 confirmBarT := na
+                                redT := na
+                                redX := na
                                 while not na(x2) and (side < 0 ? x2 > x1 : x2 < x1) and touches(bh, bl, x2, side)
                                     t1 := t2
                                     x1 := x2
@@ -766,6 +794,18 @@ if barstate.islast
                                     x3 := g3a
                                 touchT := barT
                             continue
+                        bool confirmsNow = false
+                        if not confirmed and not na(touchT) and barT > touchT
+                            float cH = na
+                            float cL = na
+                            for j = 0 to nm - 1
+                                if array.get(m15T, j) == touchT
+                                    cH := array.get(m15H, j)
+                                    cL := array.get(m15L, j)
+                                    break
+                            bool x2TapNow = inWatch and not na(x2) and (side < 0 ? x2 > x1 : x2 < x1) and touches(bh, bl, x2, side)
+                            confirmsNow := not x2TapNow and engulfs(bo, bc, bh, bl, cH, cL, side)
+                        bool lockH4 = confirmed or confirmsNow
                         bool sweptLevelRotation = false
                         if nh4 > 0
                             for h = 0 to nh4 - 1
@@ -778,21 +818,23 @@ if barstate.islast
                                 float hCl = array.get(h4Cl, h)
                                 float hHi = array.get(h4Hi, h)
                                 float hLo = array.get(h4Lo, h)
-                                bool h4Breaks = inWatch and (side < 0 ? hCl > x1 and hHi > x1 : hCl < x1 and hLo < x1)
+                                bool h4Breaks = not lockH4 and inWatch and (side < 0 ? hCl > x1 and hHi > x1 : hCl < x1 and hLo < x1)
                                 int trackedIndex = array.indexof(sweepH4Times, hOt)
                                 float priorLevel1 = trackedIndex >= 0 ? array.get(sweepH4Level1, trackedIndex) : na
-                                bool h4SweptLevel = trackedIndex >= 0 and not na(priorLevel1) and (side < 0 ? array.get(sweepH4High, trackedIndex) > priorLevel1 : array.get(sweepH4Low, trackedIndex) < priorLevel1)
+                                bool h4SweptLevel = not lockH4 and trackedIndex >= 0 and not na(priorLevel1) and (side < 0 ? array.get(sweepH4High, trackedIndex) > priorLevel1 : array.get(sweepH4Low, trackedIndex) < priorLevel1)
                                 bool h4Closer = false
-                                if inWatch and (side < 0 ? hCl < x1 and hHi < x1 and hHi > goldExt : hCl > x1 and hLo > x1 and hLo < goldExt)
+                                if not lockH4 and inWatch and (side < 0 ? hCl < x1 and hHi < x1 and hHi > goldExt : hCl > x1 and hLo > x1 and hLo < goldExt)
                                     h4Closer := true
                                     for k = 0 to nh4 - 1
-                                        if array.get(h4Ot, k) > hOt
+                                        if array.get(h4Ot, k) > hOt and array.get(h4Ct, k) <= barT + 900000
                                             float hiK = array.get(h4Hi, k)
                                             float loK = array.get(h4Lo, k)
                                             float clK = array.get(h4Cl, k)
                                             if side < 0 ? (hiK >= hHi or clK >= hHi) : (loK <= hLo or clK <= hLo)
                                                 h4Closer := false
                                                 break
+                                if h4SweptLevel or h4Breaks or h4Closer
+                                    dbgWhy += " | H4 " + (h4SweptLevel ? "swept" : h4Breaks ? "break" : "closer") + " @" + str.format_time(barT, "HH:mm", TZ_CHI) + " h4=" + str.format_time(hOt, "HH:mm", TZ_CHI)
                                 if h4SweptLevel
                                     t1 := hOt
                                     x1 := side < 0 ? hHi : hLo
@@ -867,45 +909,72 @@ if barstate.islast
                                 break
 
                         if engulfs(bo, bc, bh, bl, tH, tL, side)
-                            float h4ClE = na
-                            float h4HiE = na
-                            float h4LoE = na
-                            int h4CtE = na
-                            int h4OtE = na
-                            if nh4 > 0
-                                for h2 = 0 to nh4 - 1
-                                    int hOt2 = array.get(h4Ot, h2)
-                                    int hCt2 = array.get(h4Ct, h2)
-                                    if barT >= hOt2 and barT < hCt2
-                                        h4ClE := array.get(h4Cl, h2)
-                                        h4HiE := array.get(h4Hi, h2)
-                                        h4LoE := array.get(h4Lo, h2)
-                                        h4CtE := hCt2
-                                        h4OtE := hOt2
-                                        break
-                            bool h4Inv = not na(h4ClE) and (side < 0 ? h4ClE > x1 : h4ClE < x1)
-                            if h4Inv
-                                t3 := t2
-                                x3 := x2
-                                t2 := t1
-                                x2 := x1
-                                t1 := h4OtE
-                                x1 := side < 0 ? h4HiE : h4LoE
-                                touchT := na
-                                lastBreakTime := h4CtE
-                                continue
                             confirmed := true
                             confirmTouchT := touchT
                             confirmM1Price := side < 0 ? tL : tH
                             confirmBarT := barT
+                            dbgWhy += " | CONF @" + str.format_time(barT, "HH:mm", TZ_CHI)
                             [u2, v2] = fNext(t1, x1, side, gT)
                             t2 := u2
                             x2 := v2
                             [u3, v3] = fNext(t2, x2, side, gT)
                             t3 := u3
                             x3 := v3
+                            int eOt = na
+                            if nh4 > 0
+                                for h2 = 0 to nh4 - 1
+                                    if barT >= array.get(h4Ot, h2) and barT < array.get(h4Ct, h2)
+                                        eOt := array.get(h4Ot, h2)
+                                        break
+                            if not na(eOt)
+                                float eExt = na
+                                for j2 = 0 to nm - 1
+                                    int tj = array.get(m15T, j2)
+                                    if tj >= eOt and tj <= barT
+                                        eExt := na(eExt) ? (side < 0 ? array.get(m15H, j2) : array.get(m15L, j2)) : (side < 0 ? math.max(eExt, array.get(m15H, j2)) : math.min(eExt, array.get(m15L, j2)))
+                                if not na(eExt) and (side < 0 ? eExt > x1 : eExt < x1) and (na(x2) or (side < 0 ? eExt < x2 : eExt > x2))
+                                    t3 := t2
+                                    x3 := x2
+                                    t2 := eOt
+                                    x2 := eExt
+                            redT := t1
+                            redX := x1
+                            t1 := t2
+                            x1 := x2
+                            t2 := t3
+                            x2 := x3
+                            [u4, v4] = fNext(t2, x2, side, gT)
+                            t3 := u4
+                            x3 := v4
+                            snRedT := redT
+                            snRedX := redX
+                            snOk := true
+                            snT1 := t1
+                            snX1 := x1
+                            snT2 := t2
+                            snX2 := x2
+                            snT3 := t3
+                            snX3 := x3
+                            snTouch := touchT
+                            snConfT := confirmTouchT
+                            snConfM := confirmM1Price
+                            snConfB := confirmBarT
                             continue
 
+                if snOk and not confirmed
+                    confirmed := true
+                    t1 := snT1
+                    x1 := snX1
+                    t2 := snT2
+                    x2 := snX2
+                    t3 := snT3
+                    x3 := snX3
+                    confirmTouchT := snConfT
+                    confirmM1Price := snConfM
+                    confirmBarT := snConfB
+                    redT := snRedT
+                    redX := snRedX
+            dbgInfo += "\nlog:" + dbgWhy + " h4n=" + str.tostring(array.size(h4Ot))
             dbgInfo += "\nconfirmed=" + str.tostring(confirmed) + " weekOpen=" + str.tostring(trueWeek) + (not na(confirmBarT) ? " confBar=" + str.format_time(confirmBarT, "HH:mm", TZ_CHI) + " CT" : "") + "\nL1=" + str.tostring(x1) + " L2=" + str.tostring(x2)
             if confirmed and not na(confirmTouchT) and not na(confirmBarT) and not na(confirmM1Price)
                 int confirmationClose = confirmBarT + 900000
@@ -920,10 +989,15 @@ if barstate.islast
                         string dir = side < 0 ? "SELLING" : "BUYING"
                         alert("CRT " + syminfo.ticker + " - " + dir + " - Blue Line / M1 Confirmed", alert.freq_all)
 
-            color c1clr = confirmed ? clrLocked : clrLive
+            color c1clr = clrLive
+            if confirmed and not na(redT) and not na(redX)
+                int eR = h4End(redT) + 14400000
+                lnR := line.new(redT, redX, eR, redX, xloc = xloc.bar_time, color = clrLocked, width = 3)
+                lbR := label.new(redT, redX, "R", xloc = xloc.bar_time, style = label.style_label_left,
+                     color = color.new(clrLocked, 100), textcolor = clrLocked, size = size.normal)
             if not na(t1) and not na(x1)
                 int e1 = h4End(t1) + 14400000
-                ln1 := line.new(t1, x1, e1, x1, xloc = xloc.bar_time, color = c1clr, width = confirmed ? 3 : 2)
+                ln1 := line.new(t1, x1, e1, x1, xloc = xloc.bar_time, color = c1clr, width = 2)
                 lb1 := label.new(t1, x1, "1", xloc = xloc.bar_time, style = label.style_label_left,
                      color = color.new(c1clr, 100), textcolor = c1clr, size = size.normal)
             if not na(t2) and not na(x2)
